@@ -837,7 +837,7 @@ index 9354e0d5497b85db204ebae5d6adcd41973ea01a..f3b526cc11c8dd433fc17a65c59f0ef6
      "//chrome/browser/dictation",
      "//chrome/browser/glic",
 diff --git a/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc b/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc
-index cdc7c0f320fed580814d4f71c90702d9450be81e..35eb36e2aea5dfb62ec5db13079862a208723df1 100644
+index cdc7c0f320fed580814d4f71c90702d9450be81e..29749d116a4c73ad68d19c8d9cc0bb3ae3df5f1a 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc
 @@ -46,6 +46,8 @@
@@ -861,23 +861,24 @@ index cdc7c0f320fed580814d4f71c90702d9450be81e..35eb36e2aea5dfb62ec5db13079862a2
    drag_controller_ = std::make_unique<TabDragController>();
  
    DragInitData drag_init_data;
-@@ -225,6 +232,15 @@ void TabDragHandlerImpl::InitializeDrag(
+@@ -225,6 +232,16 @@ void TabDragHandlerImpl::InitializeDrag(
                               EventSourceFromEvent(event)) ==
        TabDragController::Liveness::kDeleted) {
      ResetDragState();
 +    return;
 +  }
 +  // uw: a press whose view leaves the window under the held button, as a row
-+  // filed into a task or one remade when its tab is pinned, never gets its
-+  // release, and a drag left waiting locks the tabs and keeps the window from
-+  // closing. The drag ends once the view goes, unless it has started.
++  // filed into a task or one remade when its tab is pinned, or whose window
++  // hides, never gets its release, and a drag left waiting locks the tabs and
++  // keeps the window from closing. The drag ends once the view goes or hides,
++  // unless it has started.
 +  ++uw_presses_;
 +  if (node.view()) {
 +    uw_pressed_view_.Observe(node.view());
    }
  }
  
-@@ -253,6 +269,13 @@ TabDragHandlerImpl::DragInitData TabDragHandlerImpl::GetDragInitDataForTabDrag(
+@@ -253,6 +270,13 @@ TabDragHandlerImpl::DragInitData TabDragHandlerImpl::GetDragInitDataForTabDrag(
  
    std::map<tab_groups::TabGroupId, TabSlotView*> dragged_groups;
    if (!source_tab->IsPinned()) {
@@ -891,7 +892,7 @@ index cdc7c0f320fed580814d4f71c90702d9450be81e..35eb36e2aea5dfb62ec5db13079862a2
      // A TabSlotView must be added for each dragged group, in addition to the
      // tabs themselves. These must be inserted into `dragged_views` in the
      // order they appear within the tab strip.
-@@ -343,6 +366,16 @@ bool TabDragHandlerImpl::ContinueDrag(views::View& event_source_view,
+@@ -343,6 +367,16 @@ bool TabDragHandlerImpl::ContinueDrag(views::View& event_source_view,
    }
    gfx::Point screen_location(event.location());
    ConvertPointToScreen(&event_source_view, &screen_location);
@@ -908,7 +909,7 @@ index cdc7c0f320fed580814d4f71c90702d9450be81e..35eb36e2aea5dfb62ec5db13079862a2
  
    // Dragging may start a blocking loop, which may allow this to be destroyed.
    auto ref = weak_factory_.GetWeakPtr();
-@@ -354,10 +387,24 @@ bool TabDragHandlerImpl::ContinueDrag(views::View& event_source_view,
+@@ -354,10 +388,24 @@ bool TabDragHandlerImpl::ContinueDrag(views::View& event_source_view,
      ResetDragState();
      return false;
    }
@@ -933,7 +934,7 @@ index cdc7c0f320fed580814d4f71c90702d9450be81e..35eb36e2aea5dfb62ec5db13079862a2
    // Note: we avoid ending the SystemDnD if the `EndDragReason` is "capture
    // lost" because some window managers on Wayland don't send exit events to tab
    // strips, which would cause this to incorrectly end the SystemDnD while the
-@@ -926,6 +973,25 @@ void TabDragHandlerImpl::OnNodeWillDestroy(TabCollectionNode& node) {
+@@ -926,6 +974,35 @@ void TabDragHandlerImpl::OnNodeWillDestroy(TabCollectionNode& node) {
  void TabDragHandlerImpl::ResetDragState() {
    drag_controller_.reset();
    scroll_synchronizers_.clear();
@@ -951,6 +952,16 @@ index cdc7c0f320fed580814d4f71c90702d9450be81e..35eb36e2aea5dfb62ec5db13079862a2
 +  OnViewRemovedFromWidget(observed_view);
 +}
 +
++// uw: a window that hides, as uw hides one when another on its workspace
++// shows, forgets the press too.
++void TabDragHandlerImpl::OnViewVisibilityChanged(views::View* observed_view,
++                                                 views::View* starting_view,
++                                                 bool visible) {
++  if (!visible) {
++    OnViewRemovedFromWidget(observed_view);
++  }
++}
++
 +void TabDragHandlerImpl::EndPressIfNotDragging(int press) {
 +  if (press == uw_presses_ && drag_controller_ &&
 +      !drag_controller_->started_drag()) {
@@ -960,7 +971,7 @@ index cdc7c0f320fed580814d4f71c90702d9450be81e..35eb36e2aea5dfb62ec5db13079862a2
  
  bool TabDragHandlerImpl::HandleDraggedTabsIntoPosition(
 diff --git a/chrome/browser/ui/views/tabs/common/tab_drag_handler.h b/chrome/browser/ui/views/tabs/common/tab_drag_handler.h
-index 693c28aa0da4045c158fa9954db371b906a4f96c..2d7857af71dbb1b4244ab51df166424446214d5d 100644
+index 693c28aa0da4045c158fa9954db371b906a4f96c..94e0452b7f070df4d71896dc84736d115eff54bc 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_drag_handler.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_drag_handler.h
 @@ -15,6 +15,7 @@
@@ -990,18 +1001,21 @@ index 693c28aa0da4045c158fa9954db371b906a4f96c..2d7857af71dbb1b4244ab51df1664244
    METADATA_HEADER(TabDragHandlerImpl, TabDragContext)
   public:
    explicit TabDragHandlerImpl(TabStripModel& tab_strip_model,
-@@ -179,6 +183,10 @@ class TabDragHandlerImpl : public TabDragHandler, public TabDragContext {
+@@ -179,6 +183,13 @@ class TabDragHandlerImpl : public TabDragHandler, public TabDragContext {
    int OnDragUpdated(const ui::DropTargetEvent& event) override;
    void OnDragExited() override;
  
 +  // views::ViewObserver
 +  void OnViewRemovedFromWidget(views::View* observed_view) override;
 +  void OnViewIsDeleting(views::View* observed_view) override;
++  void OnViewVisibilityChanged(views::View* observed_view,
++                               views::View* starting_view,
++                               bool visible) override;
 +
   private:
    // Encapsulates data needed to initialize a drag session.
    struct DragInitData {
-@@ -219,6 +227,9 @@ class TabDragHandlerImpl : public TabDragHandler, public TabDragContext {
+@@ -219,6 +230,9 @@ class TabDragHandlerImpl : public TabDragHandler, public TabDragContext {
    // Cleans up state tracked by this handler for a given node.
    void OnNodeWillDestroy(TabCollectionNode& node);
  
@@ -1011,7 +1025,7 @@ index 693c28aa0da4045c158fa9954db371b906a4f96c..2d7857af71dbb1b4244ab51df1664244
    // Returns the group id of the dragged group header, or null if the drag
    // was not initiated by a group header.
    std::optional<tab_groups::TabGroupId> GetDraggingGroupHeaderId() const;
-@@ -242,6 +253,11 @@ class TabDragHandlerImpl : public TabDragHandler, public TabDragContext {
+@@ -242,6 +256,11 @@ class TabDragHandlerImpl : public TabDragHandler, public TabDragContext {
    std::map<raw_ptr<const TabCollectionNode>, raw_ptr<TabSlotView>> slot_views_;
    std::vector<base::CallbackListSubscription> node_destroyed_callbacks_;
  

@@ -343,6 +343,40 @@ IN_PROC_BROWSER_TEST_F(BranchDragBrowserTest,
   }
 }
 
+// A row in a window that hides while its mouse button is held ends its drag
+// once the button is up. uw hides a window when another window on its
+// workspace shows, and a hidden window forgets the press, so the release never
+// reached the row and the window stayed in a drag (T414, seen in T404's
+// random runs).
+IN_PROC_BROWSER_TEST_F(BranchDragBrowserTest,
+                       ARowInAWindowHiddenUnderAHeldButtonEndsItsDrag) {
+  tabs::TabInterface* tab = tabs()->GetTabAtIndex(0);
+  Wait(base::Milliseconds(500));
+  views::View* row = RowOf(tab);
+  ASSERT_TRUE(row);
+  base::WeakPtr<views::Widget> widget = row->GetWidget()->GetWeakPtr();
+  const gfx::Point on_screen = row->GetBoundsInScreen().CenterPoint();
+  gfx::Point at = row->GetLocalBounds().CenterPoint();
+  views::View::ConvertPointToWidget(row, &at);
+  ui::MouseEvent press(ui::EventType::kMousePressed, at, on_screen,
+                       ui::EventTimeForNow(), ui::EF_LEFT_MOUSE_BUTTON,
+                       ui::EF_LEFT_MOUSE_BUTTON);
+  widget->OnMouseEvent(&press);
+  ASSERT_TRUE(controller()->dragging());
+
+  widget->Hide();
+  widget->Show();
+
+  ui::MouseEvent release(ui::EventType::kMouseReleased, at, on_screen,
+                         ui::EventTimeForNow(), ui::EF_LEFT_MOUSE_BUTTON,
+                         ui::EF_LEFT_MOUSE_BUTTON);
+  widget->OnMouseEvent(&release);
+  Wait(base::Milliseconds(300));
+  EXPECT_FALSE(controller()->dragging());
+  EXPECT_TRUE(
+      BrowserView::GetBrowserViewForBrowser(browser())->IsTabStripEditable());
+}
+
 // A dragged parent takes its children with it, still nested under it, and
 // only the parent stays selected.
 IN_PROC_BROWSER_TEST_F(BranchDragBrowserTest,
