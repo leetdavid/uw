@@ -543,7 +543,12 @@ IN_PROC_BROWSER_TEST_F(UwTerminalBrowserTest,
   ASSERT_TRUE(shell);
   bool asking = false;
   bool running = false;
+  // Asks no more once the command runs, or an answer still on its way would
+  // write to these locals after they are gone.
   ASSERT_TRUE(base::test::RunUntil([&] {
+    if (running) {
+      return true;
+    }
     if (!asking) {
       asking = true;
       shell->GetActivity(
@@ -598,7 +603,13 @@ class BusyTerminalWarningBrowserTest : public UwTerminalBrowserTest {
     EXPECT_TRUE(shell);
     bool asking = false;
     bool running = false;
+    // Asks no more once the command runs. An answer still on its way wrote
+    // to these locals after this function had returned, and broke the stack
+    // of whatever ran then (T402).
     EXPECT_TRUE(base::test::RunUntil([&] {
+      if (running) {
+        return true;
+      }
       if (!asking) {
         asking = true;
         shell->GetActivity(
