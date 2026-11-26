@@ -234,11 +234,19 @@ void SharedTree::Merge(SharedTree& other, bool other_first) {
 }
 
 void SharedTree::Propagate(TabOrganizationController* from) {
+  // A closed page is forgotten once no window has a tab for it.
+  const auto forget_closed = [this] {
+    std::erase_if(closed_, [this](const PageId& id) {
+      return std::ranges::none_of(
+          windows_, [&id](const auto& window) { return window->TabFor(id); });
+    });
+  };
   // A window alone has nobody to tell, so the tree as it stands is what every
   // window has seen. A window that joins later is then followed for what it
   // brings, such as a tab that left the first window for it.
   if (windows_.size() < 2) {
     propagated_ = tree_;
+    forget_closed();
     return;
   }
   if (propagating_ || std::ranges::any_of(windows_, [](const auto& window) {
@@ -259,6 +267,7 @@ void SharedTree::Propagate(TabOrganizationController* from) {
     }
     from = nullptr;
   }
+  forget_closed();
 }
 
 void SharedTree::Touch() {

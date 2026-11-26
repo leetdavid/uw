@@ -62,6 +62,9 @@ class SharedTree : public base::RefCounted<SharedTree> {
   // Pages opened by a link or a new-tab command in a window on the
   // workspace, as opposed to restored or dragged in.
   std::set<PageId>& opened() { return opened_; }
+  // Pages a window closed that another window may still have a tab for, as
+  // when the windows have not followed yet during a drag. They stay closed.
+  std::set<PageId>& closed() { return closed_; }
 
   // What Undo takes back: the tree and the tasks' looks before an action,
   // the title of the first tab it moved, and the task it moved them into,
@@ -185,6 +188,7 @@ class SharedTree : public base::RefCounted<SharedTree> {
   std::map<PageId, PageId> held_;
   std::map<std::string, std::u16string> generated_names_;
   std::set<PageId> opened_;
+  std::set<PageId> closed_;
   std::vector<Step> undo_;
   uint64_t undo_ids_ = 0;
   std::vector<raw_ptr<TabOrganizationController>> windows_;

@@ -2332,6 +2332,7 @@ void TabOrganizationController::Mirror(const std::set<PageId>& moved) {
   const bool opening = ids_.empty();
   // The trees the tabs left, whose windows follow once the tabs are here.
   std::vector<scoped_refptr<SharedTree>> left;
+  std::set<tabs::TabHandle> arrived;
   for (int i = 0; i < tabs_->count(); ++i) {
     const tabs::TabInterface* tab = tabs_->GetTabAtIndex(i);
     if (tab->IsPinned() || ids_.contains(tab->GetHandle())) {
@@ -2351,6 +2352,8 @@ void TabOrganizationController::Mirror(const std::set<PageId>& moved) {
       }
     }
     ids_[tab->GetHandle()] = transit->page;
+    arrived.insert(tab->GetHandle());
+    shared_->closed().erase(transit->page);
     if (opening) {
       opened_for_.insert(transit->page);
       opened_from_ = std::move(transit->before);
@@ -2377,6 +2380,12 @@ void TabOrganizationController::Mirror(const std::set<PageId>& moved) {
       it->second = PageId(base::Uuid::GenerateRandomV4().AsLowercaseString());
       fresh_.insert(it->second);
     }
+    // A page another window closed stays closed, though this window has not
+    // followed yet, as during a drag. Its tab closes when this window does.
+    if (!added && !arrived.contains(tab->GetHandle()) &&
+        shared_->closed().contains(it->second)) {
+      continue;
+    }
     strip.push_back({it->second, TaskOf(tab), PageId()});
   }
   std::erase_if(
@@ -2389,7 +2398,16 @@ void TabOrganizationController::Mirror(const std::set<PageId>& moved) {
   } else if (arriving_) {
     drop.before = &*arriving_;
   }
+  std::vector<PageId> had;
+  for (const Page& page : shared_->tree().pages()) {
+    had.push_back(page.id);
+  }
   shared_->tree().Adopt(strip, moved, drop);
+  for (const PageId& id : had) {
+    if (!shared_->tree().Find(id)) {
+      shared_->closed().insert(id);
+    }
+  }
   std::erase_if(shared_->opened(),
                 [this](const PageId& id) { return !shared_->tree().Find(id); });
   LinkRestoredPages();

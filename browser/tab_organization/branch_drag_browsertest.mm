@@ -10,6 +10,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/test/run_until.h"
 #include "base/time/time.h"
 #include "chrome/browser/headless/test/headless_mode_browsertest.h"
 #include "chrome/browser/ui/browser.h"
@@ -341,6 +342,62 @@ IN_PROC_BROWSER_TEST_F(BranchDragBrowserTest,
       return;
     }
   }
+}
+
+// Sends `row` a press or a release of the left mouse button.
+void HoldRow(views::View* row, ui::EventType type) {
+  const gfx::Point on_screen = row->GetBoundsInScreen().CenterPoint();
+  gfx::Point at = row->GetLocalBounds().CenterPoint();
+  views::View::ConvertPointToWidget(row, &at);
+  ui::MouseEvent event(type, at, on_screen, ui::EventTimeForNow(),
+                       ui::EF_LEFT_MOUSE_BUTTON, ui::EF_LEFT_MOUSE_BUTTON);
+  row->GetWidget()->OnMouseEvent(&event);
+}
+
+// Whether `window` has a tab for every page of its tree.
+bool HasEveryPage(Browser* window) {
+  TabOrganizationController* organizer =
+      TabOrganizationController::From(window);
+  return std::ranges::all_of(organizer->tree().pages(), [&](const Page& page) {
+    return organizer->TabFor(page.id) != nullptr;
+  });
+}
+
+// A page that closes itself while a row is held stays closed, though another
+// window's tabs change before the drop. That window, which had not yet
+// followed the close, put the page back in the tree from its own tab, and the
+// window that closed it then had no tab for it (T404's real-mouse runs).
+IN_PROC_BROWSER_TEST_F(BranchDragBrowserTest,
+                       APageThatClosesWhileARowIsHeldStaysClosed) {
+  StageBranch();
+  first_ = nullptr;
+  second_ = nullptr;
+  Browser* second = CreateBrowser(browser()->GetProfile());
+  TabStripModel* there = second->tab_strip_model();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return HasEveryPage(second) &&
+           there->count() - there->IndexOfFirstNonPinnedTab() >= 4;
+  }));
+  views::View* row = RowOf(parent_);
+  ASSERT_TRUE(row);
+  HoldRow(row, ui::EventType::kMousePressed);
+  ASSERT_TRUE(controller()->dragging());
+
+  tabs::TabInterface* closing = other_;
+  other_ = nullptr;
+  const PageId gone = controller()->IdFor(closing).value();
+  tabs()->CloseWebContentsAt(tabs()->GetIndexOfTab(closing),
+                             TabCloseTypes::CLOSE_NONE);
+  there->MoveWebContentsAt(there->count() - 1,
+                           there->IndexOfFirstNonPinnedTab(),
+                           /*select_after_move=*/false);
+  HoldRow(row, ui::EventType::kMouseReleased);
+
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return !controller()->dragging() && !controller()->tree().Find(gone) &&
+           HasEveryPage(browser()) && HasEveryPage(second);
+  }));
+  EXPECT_FALSE(controller()->tree().Find(gone));
 }
 
 // A row in a window that hides while its mouse button is held ends its drag
