@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "base/callback_list.h"
+#include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
@@ -335,6 +336,9 @@ IN_PROC_BROWSER_TEST_F(SplitViewBrowserTest, EachDividerResizesItsOwnPanes) {
 // From a terminal, the new pane is a terminal in the same folder. From a chat
 // it is what Cmd+T gives.
 IN_PROC_BROWSER_TEST_F(SplitViewBrowserTest, ATerminalSplitsIntoTheSameFolder) {
+  // The terminal's shell reads none of the user's startup files, which can
+  // change its folder.
+  base::Environment::Create()->SetVar("ZDOTDIR", "/var/empty");
   base::ScopedAllowBlockingForTesting allow_blocking;
   base::ScopedTempDir folder;
   ASSERT_TRUE(folder.CreateUniqueTempDir());
