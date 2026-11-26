@@ -2298,13 +2298,26 @@ std::optional<tab_groups::TabGroupId> TabOrganizationController::GroupFor(
   if (!tabs_->SupportsTabGroups()) {
     return std::nullopt;
   }
+  // Tabs of a task that come in from another window bring their group, and
+  // this window's copy of the task closes once they are in. Until then the
+  // task is the group that came.
+  std::optional<tab_groups::TabGroupId> leaving;
   for (const tab_groups::TabGroupId& group :
        tabs_->group_model()->ListTabGroups()) {
-    if (KeyOf(group) == task) {
-      return group;
+    if (KeyOf(group) != task) {
+      continue;
     }
+    const gfx::Range range =
+        tabs_->group_model()->GetTabGroup(group)->ListTabs();
+    for (size_t i = range.start(); i < range.end(); ++i) {
+      if (!leaving_.contains(
+              tabs_->GetTabAtIndex(static_cast<int>(i))->GetHandle())) {
+        return group;
+      }
+    }
+    leaving = group;
   }
-  return std::nullopt;
+  return leaving;
 }
 
 void TabOrganizationController::Mirror(const std::set<PageId>& moved) {

@@ -320,6 +320,24 @@ std::string Layouts(const std::vector<Browser*>& windows) {
   return text;
 }
 
+// Whether `window`'s tabs, pinned ones aside, are in its tree's order.
+bool InTreeOrder(Browser* window) {
+  TabOrganizationController* controller = ControllerOf(window);
+  TabStripModel* tabs = window->tab_strip_model();
+  std::vector<PageId> strip;
+  for (int i = tabs->IndexOfFirstNonPinnedTab(); i < tabs->count(); ++i) {
+    if (const std::optional<PageId> id =
+            controller->IdFor(tabs->GetTabAtIndex(i))) {
+      strip.push_back(*id);
+    }
+  }
+  std::vector<PageId> tree;
+  for (const Page& page : controller->tree().pages()) {
+    tree.push_back(page.id);
+  }
+  return strip == tree;
+}
+
 // The items after New Task or New Window in the submenu that `command` opens
 // in `menu`, or none without that submenu.
 std::vector<std::u16string> ItemsOf(ui::SimpleMenuModel& menu, int command) {
@@ -498,6 +516,50 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, WindowsOnAWorkspaceShowOneTree) {
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return !TabAt(first, kIssues) && InStep(first, second); }));
   EXPECT_EQ(ControllerOf(first)->DepthFor(TabAt(first, kMail)), 0);
+}
+
+// A task moved with Move Tabs to Another Window to a window on the workspace
+// that shows a copy of it, behind a tab that goes there alone, keeps the
+// tree's order there. The lone tab arrives first, so the window puts its tabs
+// in order before its copy of the task closes, while it has two groups for the
+// task: the copy's and the one that came. The order went by the copy's, listed
+// first, and once the copy closed the task's group stayed at the end, below
+// the Scratchpad (T418, found by T404's random runs).
+IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+                       ATaskMovedBehindALoneTabKeepsTheTreesOrder) {
+  Browser* first = browser();
+  Browser* second = CreateBrowser(first->GetProfile());
+  constexpr char kTrip[] = "data:text/html,<title>Trip</title>";
+  constexpr char kHotel[] = "data:text/html,<title>Hotel</title>";
+  Open(first, kMail);
+  Open(first, kIssues);
+  Open(first, kHotel);
+  Open(second, kTrip);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return TabAt(first, kTrip) && InStep(first, second); }));
+  TabOrganizationController* controller = ControllerOf(first);
+  ASSERT_TRUE(
+      controller->MoveToNewTask({*controller->IdFor(TabAt(first, kTrip)),
+                                 *controller->IdFor(TabAt(first, kHotel))},
+                                u"Travel"));
+  ASSERT_TRUE(
+      controller->MoveToNewTask({*controller->IdFor(TabAt(first, kMail)),
+                                 *controller->IdFor(TabAt(first, kIssues))},
+                                u"Work"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return TabAt(second, kMail)->GetGroup() && InStep(first, second);
+  })) << Layouts({first, second});
+
+  // The copy of Trip goes alone, out of its task, and Work goes whole.
+  TabStripModel* tabs = first->tab_strip_model();
+  std::vector<int> moved = {tabs->GetIndexOfTab(TabAt(first, kTrip)),
+                            tabs->GetIndexOfTab(TabAt(first, kMail)),
+                            tabs->GetIndexOfTab(TabAt(first, kIssues))};
+  std::ranges::sort(moved);
+  chrome::MoveTabsToExistingWindow(first, second, moved);
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return InTreeOrder(first) && InTreeOrder(second) && InStep(first, second);
+  })) << Layouts({first, second});
 }
 
 IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, AnotherWorkspaceShowsNoneOfIt) {
