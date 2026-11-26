@@ -123,10 +123,6 @@ bool IsLeftAlone(int command) {
     case kChooseWorkspaceCommand:
     case kMoveTaskToWorkspace:
     case kReportIssue:
-    // With a split open the sidebar stops following its tree's order (T407).
-    // Until that is fixed a run makes no splits.
-    case kSplitRight:
-    case kSplitDown:
       return true;
     default:
       return false;
