@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 
+#include "build/build_config.h"
 #include "uw/browser/branding/identity_buildflags.h"
 
 namespace uw {
@@ -42,6 +43,13 @@ inline std::optional<std::string> KeyIn(const std::string& account) {
   }
   return stored;
 }
+
+#if BUILDFLAG(IS_WIN)
+// Reads every key into memory. Startup calls it while the browser's main
+// thread may still wait on the disk; after it, no key read or write does
+// (T424).
+void LoadApiKeys();
+#endif  // BUILDFLAG(IS_WIN)
 
 #if BUILDFLAG(UW_DEV)
 // The first time uw dev starts with no keys of its own, it copies the

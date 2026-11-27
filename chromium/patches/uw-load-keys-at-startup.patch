@@ -1,0 +1,23 @@
+diff --git a/chrome/browser/chrome_browser_main_win.cc b/chrome/browser/chrome_browser_main_win.cc
+index a8c34e8a12f3c630cfeedea296d8ebfa1aba088b..85f370ab9dcb88a5bc99c462a8659674bd7603b0 100644
+--- a/chrome/browser/chrome_browser_main_win.cc
++++ b/chrome/browser/chrome_browser_main_win.cc
+@@ -132,6 +132,7 @@
+ #include "ui/gfx/system_fonts_win.h"
+ #include "ui/gfx/win/crash_id_helper.h"
+ #include "ui/strings/grit/app_locale_settings.h"
++#include "uw/browser/ai_providers/api_key_store.h"  // nogncheck
+ #include "uw/browser/update/windows_updater.h"
+ 
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+@@ -622,6 +623,10 @@ void ChromeBrowserMainPartsWin::ShowMissingLocaleMessageBox() {
+ void ChromeBrowserMainPartsWin::PreProfileInit() {
+   ChromeBrowserMainParts::PreProfileInit();
+ 
++  // uw: reads the provider keys while startup may still wait on the disk, so
++  // the main thread never waits on it for a key after this (T424).
++  uw::LoadApiKeys();
++
+   // Create the module database and hook up the in-process module watcher. This
+   // needs to be done before any child processes are initialized as the
+   // `ModuleDatabase` is an endpoint for IPC from child processes.
