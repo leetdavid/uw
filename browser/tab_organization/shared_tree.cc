@@ -249,9 +249,16 @@ void SharedTree::Propagate(TabOrganizationController* from) {
     forget_closed();
     return;
   }
-  if (propagating_ || std::ranges::any_of(windows_, [](const auto& window) {
-        return window->dragging();
-      })) {
+  if (propagating_) {
+    return;
+  }
+  // During a drag the windows follow at the drop. Their tabs may change
+  // meanwhile, as a tab leaves one of them, while the tree comes back to what
+  // they last followed, as when a window opened during the drag joins with
+  // that tab. So once a drag held them back, they all follow next time.
+  if (std::ranges::any_of(
+          windows_, [](const auto& window) { return window->dragging(); })) {
+    propagated_ = PageTree();
     return;
   }
   base::AutoReset<bool> guard(&propagating_, true);
