@@ -48,7 +48,7 @@ uw is built twice, as Chrome is. Agreed on 2026-11-24 (T402).
 - The browser people use, `out/uw` and every preview, turns Chromium's `DCHECK` and dangling-pointer checks off, as official Chrome builds do. With them on, real sites crashed tabs on checks in Chromium's own code: nine crashes in two days of use, none in uw's code. chatgpt.com was one of them. Decided on 2026-10-13. Chromium's dump-only checks also only dump there, as in Chrome; see [Build flags](plans/distribution.md#build-flags).
 - The checks build, `out/uw-checks`, turns both back on, and with them a dump-only check is fatal again. Only tests run in it, so a test fails where a rule is broken. `build --checks` and `verify --checks` use it.
 
-`CHECK` stays on in both. Treat a crash on one as the safeguard working: fix the lifetime instead of silencing the check. Until T402 moves the tests to the checks build, they still run in `out/uw` and catch nothing the two disabled checks would, so the rules above matter more.
+`CHECK` stays on in both. Treat a crash on one as the safeguard working: fix the lifetime instead of silencing the check. Tests run in both builds: the checks build stops on a broken rule where it happens, and `out/uw` shows what only the browser people use does, such as timing. The owner chose both on 2026-11-27, to catch the most.
 
 ## Native tab tree
 

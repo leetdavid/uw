@@ -228,12 +228,12 @@ pnpm run check
 This runs strict TypeScript checking and the Node.js test suite. These checks do not require Python or a Chromium checkout. Browser compilation and smoke testing are separate checks.
 
 ```sh
-pnpm run check && pnpm run verify --jobs 8
+pnpm run check && pnpm run verify --jobs 8 && pnpm run verify --checks --jobs 8
 ```
 
 `verify` builds, runs the smoke test, then runs the focused `unit_tests` and `browser_tests` suites. It defaults to `--jobs 2`, which suits a 16 GiB Mac.
 
-`verify --checks` does the same in `out/uw-checks`, a second build with Chromium's development checks on, where a test fails as soon as uw breaks one of Chromium's rules. `out/uw`, the browser you use, is left alone. The first `--checks` build compiles everything again. See [Native lifetime rules](docs/architecture.md#native-lifetime-rules).
+`verify --checks` does the same in `out/uw-checks`, a second build with Chromium's development checks on, where a test fails as soon as uw breaks one of Chromium's rules. `out/uw`, the browser you use, is left alone. The first `--checks` build compiles everything again. A change is verified when both pass. See [Native lifetime rules](docs/architecture.md#native-lifetime-rules).
 
 `RandomActionsBrowserTest` does 120 things a person can do to tabs, tasks, windows, and workspaces, picked from a seed, and checks after each that every sidebar matches its tree and that windows on one workspace list the same tabs. A failure prints its seed and steps. Seeds 1 to 8 are `Seeds/RandomActionsBrowserTest.*`, and `verify` runs them. A seed's steps depend on timing, so a seed that fails may have walked into a fault the change did not cause: the failure prints the steps, so check them before blaming the change. To try another run, from `.chromium/src`:
 
