@@ -32,3 +32,4 @@ uw-navigation-window.patch
 uw-split-pane-pages.patch
 uw-moved-in-selection.patch
 uw-nested-loop-wakes-below.patch
+uw-history-reply-on-close.patch

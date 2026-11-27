@@ -718,6 +718,7 @@ const TEST_SUITES = {
     "ScheduleTest.*", "ChatSchedulerTest.*", "RunReportTest.*", "ScheduledChatTest.*",
     "CommandCheckTest.*", "ProviderAddressTest.*", "ShellHostPromptTest.*", "ThemeTest.*", "ThemePrefsTest.*",
     "CommandSettingsTest.*", "CommandMessagesTest.*", "SplitLayoutTest.*",
+    "BrowsingHistoryHandlerTest.AHandlerThatGoesMidQueryDropsTheReply",
   ],
   browser_tests: [
     "LittleWindowBrowserTest.*",

@@ -1,0 +1,51 @@
+diff --git a/chrome/browser/ui/webui/history/browsing_history_handler.cc b/chrome/browser/ui/webui/history/browsing_history_handler.cc
+index eda3810aa634cc025ccc77fddc9d58e2f70202c2..e22cba5560624800a67c0d2a5c28eac472176e2e 100644
+--- a/chrome/browser/ui/webui/history/browsing_history_handler.cc
++++ b/chrome/browser/ui/webui/history/browsing_history_handler.cc
+@@ -387,7 +387,12 @@ BrowsingHistoryHandler::BrowsingHistoryHandler(
+       clock_(base::DefaultClock::GetInstance()),
+       browsing_history_service_(nullptr) {}
+ 
+-BrowsingHistoryHandler::~BrowsingHistoryHandler() = default;
++BrowsingHistoryHandler::~BrowsingHistoryHandler() {
++  // uw: close the page's pipe before the members that may hold replies to the
++  // page go, such as a history query still running when the page reloads at
++  // once. Dropping a reply on an open pipe is a DCHECK (T422).
++  page_handler_.reset();
++}
+ 
+ void BrowsingHistoryHandler::SetSidePanelUIEmbedder(
+     base::WeakPtr<TopChromeWebUIController::Embedder> side_panel_embedder) {
+diff --git a/chrome/browser/ui/webui/history/browsing_history_handler_unittest.cc b/chrome/browser/ui/webui/history/browsing_history_handler_unittest.cc
+index f2fd60948e77d218b7effd9c59e174bffbf0d618..b24a95439f1b4c1d22e890a17c86c589409f57e0 100644
+--- a/chrome/browser/ui/webui/history/browsing_history_handler_unittest.cc
++++ b/chrome/browser/ui/webui/history/browsing_history_handler_unittest.cc
+@@ -44,6 +44,7 @@
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/test/test_web_ui.h"
+ #include "mojo/public/cpp/bindings/receiver.h"
++#include "mojo/public/cpp/bindings/remote.h"
+ #include "net/http/http_status_code.h"
+ #include "net/traffic_annotation/network_traffic_annotation_test_helper.h"
+ #include "testing/gmock/include/gmock/gmock.h"
+@@ -415,6 +416,20 @@ TEST_F(BrowsingHistoryHandlerTest, QueryHistoryMojoOptionMapping) {
+ }
+ #endif
+ 
++// uw: a page that goes while its history query runs, as when it reloads at
++// once, drops the query's reply without a DCHECK (T422).
++TEST_F(BrowsingHistoryHandlerTest, AHandlerThatGoesMidQueryDropsTheReply) {
++  mojo::Remote<history::mojom::PageHandler> remote;
++  auto handler = std::make_unique<BrowsingHistoryHandlerWithWebUIForTesting>(
++      remote.BindNewPipeAndPassReceiver(), profile(), web_contents());
++  EXPECT_CALL(*handler->mock_service(), QueryHistory(testing::_, testing::_))
++      .Times(1);
++  remote->QueryHistory("", 150, std::nullopt, /*include_user_visits=*/true,
++                       /*include_actor_visits=*/true, base::DoNothing());
++  remote.FlushForTesting();
++  handler.reset();
++}
++
+ TEST_F(BrowsingHistoryHandlerTest, QueryHistoryWithActorOnly) {
+   base::test::ScopedFeatureList feature_list;
+   feature_list.InitAndEnableFeature(
