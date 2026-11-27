@@ -15,6 +15,7 @@
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/functional/function_ref.h"
 #include "base/logging.h"
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
@@ -755,8 +756,9 @@ class RandomDragsBrowserTest : public RandomWalkBrowserTest {
   }
 
   // Runs `loop` until it quits, and fails after 20 seconds: a real-window
-  // run in the VM has no time limit of its own on a RunLoop.
-  void RunOrFail(base::RunLoop& loop, const std::string& what) {
+  // run in the VM has no time limit of its own on a RunLoop. `what` names
+  // what the drag waited for when it failed.
+  void RunOrFail(base::RunLoop& loop, base::FunctionRef<std::string()> what) {
     bool late = false;
     base::OneShotTimer limit;
     limit.Start(FROM_HERE, base::Seconds(20), base::BindLambdaForTesting([&] {
@@ -765,7 +767,7 @@ class RandomDragsBrowserTest : public RandomWalkBrowserTest {
                 }));
     loop.Run();
     if (late) {
-      ADD_FAILURE() << "a drag never got past " << what << "\n"
+      ADD_FAILURE() << "a drag never got past " << what() << "\n"
                     << Layouts() << Story();
     }
   }
@@ -940,12 +942,12 @@ class RandomDragsBrowserTest : public RandomWalkBrowserTest {
     base::RunLoop moved;
     ASSERT_TRUE(ui_controls::SendMouseMoveNotifyWhenDone(from.x(), from.y(),
                                                          moved.QuitClosure()));
-    RunOrFail(moved, "the move to the row");
+    RunOrFail(moved, [] { return std::string("the move to the row"); });
     base::RunLoop pressed;
     ASSERT_TRUE(ui_controls::SendMouseEventsNotifyWhenDone(
         ui_controls::LEFT, ui_controls::DOWN, pressed.QuitClosure(),
         modifiers));
-    RunOrFail(pressed, "the press");
+    RunOrFail(pressed, [] { return std::string("the press"); });
     if (HasFailure()) {
       return;
     }
@@ -953,8 +955,9 @@ class RandomDragsBrowserTest : public RandomWalkBrowserTest {
     const size_t count = stages.size();
     size_t reached = 0;
     Play(std::move(stages), 0, gap, &reached, dropped.QuitClosure());
-    RunOrFail(dropped,
-              base::StringPrintf("part %zu of %zu on the way", reached, count));
+    RunOrFail(dropped, [&] {
+      return base::StringPrintf("part %zu of %zu on the way", reached, count);
+    });
     if (HasFailure()) {
       return;
     }

@@ -1,0 +1,19 @@
+diff --git a/base/message_loop/message_pump_apple.mm b/base/message_loop/message_pump_apple.mm
+index 3f3d7b8e837730c11f0ac5713db86e65e9d54ae3..9764fd6c3f64e7da42751c99195c1aa6b43de33b 100644
+--- a/base/message_loop/message_pump_apple.mm
++++ b/base/message_loop/message_pump_apple.mm
+@@ -108,6 +108,14 @@ void MessagePumpCFRunLoopBase::Run(Delegate* delegate) {
+   // Restore the previous state of the object.
+   SetDelegate(last_delegate);
+   run_nesting_level_ = last_run_nesting_level;
++
++  // uw: once this level quit, RunWork() dropped the work it was woken for, and
++  // the level below may be native code with no DoWork() to come, as when a
++  // mouse event starts a tab drag's move loop. Wake the level below so it
++  // looks for work (T421).
++  if (last_delegate) {
++    CFRunLoopSourceSignal(work_source_.get());
++  }
+ }
+ 
+ void MessagePumpCFRunLoopBase::Quit() {

@@ -5,8 +5,11 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 #include <vector>
 
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
@@ -652,6 +655,55 @@ IN_PROC_BROWSER_TEST_F(BranchDragBrowserTest,
   Wait(base::Milliseconds(300));
   EXPECT_EQ(other_->GetGroup(), task_);
   EXPECT_EQ(tabs()->GetActiveTab(), other_);
+}
+
+// Runs a loop and ends it from a task that then posts `then`, as a key
+// pressed during a drag out of the window ends the drag's own loop.
+void RunALoopEndedByATask(base::OnceClosure then) {
+  base::RunLoop loop;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::RunLoop* loop, base::OnceClosure then) {
+            loop->Quit();
+            base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+                FROM_HERE, std::move(then));
+          },
+          &loop, std::move(then)));
+  loop.Run();
+}
+
+// A drag out of the window runs its loop from a mouse event. When a task ends
+// it, the loop below must run what was posted meanwhile without waiting for
+// another event: in the VM, where none comes, a drag stopped there for good
+// (T421). Since no task runs then, a failure is a timeout.
+IN_PROC_BROWSER_TEST_F(BranchDragBrowserTest,
+                       ALoopEndedByATaskLeavesNoTaskWaiting) {
+  constexpr short kStartsALoop = 21;
+  base::RunLoop below;
+  base::RunLoop* below_loop = &below;
+  id monitor = [NSEvent
+      addLocalMonitorForEventsMatchingMask:NSEventMaskApplicationDefined
+                                   handler:^NSEvent*(NSEvent* event) {
+                                     if (event.subtype != kStartsALoop) {
+                                       return event;
+                                     }
+                                     RunALoopEndedByATask(
+                                         below_loop->QuitClosure());
+                                     return nil;
+                                   }];
+  [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                      location:NSZeroPoint
+                                 modifierFlags:0
+                                     timestamp:0
+                                  windowNumber:0
+                                       context:nil
+                                       subtype:kStartsALoop
+                                         data1:0
+                                         data2:0]
+           atStart:NO];
+  below.Run();
+  [NSEvent removeMonitor:monitor];
 }
 
 }  // namespace

@@ -31,3 +31,4 @@ uw-no-saved-groups.patch
 uw-navigation-window.patch
 uw-split-pane-pages.patch
 uw-moved-in-selection.patch
+uw-nested-loop-wakes-below.patch
