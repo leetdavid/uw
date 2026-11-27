@@ -107,6 +107,17 @@ constexpr char kShowSwitch[] = "uw-random-show-windows";
 constexpr int kMostTabs = 12;
 constexpr size_t kMostWindows = 3;
 
+// The indexes of the tabs in `tabs` that show their live page, not a copy.
+std::vector<int> LiveTabs(TabStripModel* tabs) {
+  std::vector<int> live;
+  for (int i = 0; i < tabs->count(); ++i) {
+    if (!TabOrganizationController::IsCopy(tabs->GetTabAtIndex(i))) {
+      live.push_back(i);
+    }
+  }
+  return live;
+}
+
 // Commands a walk leaves alone: they open a panel of macOS's, which waits for
 // an answer no test gives, or start something outside the browser, or open a
 // window the walk does not follow.
@@ -468,9 +479,13 @@ class RandomWalkBrowserTest : public headless::HeadlessModeBrowserTest {
         break;
       case 1:
         if (tabs->count() > 1) {
-          const int index = static_cast<int>(Pick(tabs->count()));
-          Note(base::StringPrintf("tab %d closes itself", index));
-          tabs->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
+          // Only a page that runs can close itself; a copy never loads.
+          const std::vector<int> live = LiveTabs(tabs);
+          if (!live.empty()) {
+            const int index = live[Pick(live.size())];
+            Note(base::StringPrintf("tab %d closes itself", index));
+            tabs->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
+          }
         }
         break;
       default: {
@@ -946,13 +961,15 @@ class RandomDragsBrowserTest : public RandomWalkBrowserTest {
     Wait(base::Milliseconds(800));
   }
 
-  // A page closes its own tab, as window.close() does.
+  // A page closes its own tab, as window.close() does. A copy never loads,
+  // so only a tab with its live page can.
   void CloseATab(uint64_t which, base::OnceClosure done) {
     const std::vector<Browser*> windows = Windows();
     if (!windows.empty()) {
       TabStripModel* tabs = windows[which % windows.size()]->tab_strip_model();
-      if (tabs->count() > 1) {
-        tabs->CloseWebContentsAt(static_cast<int>(which % tabs->count()),
+      const std::vector<int> live = LiveTabs(tabs);
+      if (tabs->count() > 1 && !live.empty()) {
+        tabs->CloseWebContentsAt(live[which % live.size()],
                                  TabCloseTypes::CLOSE_NONE);
       }
     }
