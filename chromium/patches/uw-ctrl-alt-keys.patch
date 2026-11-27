@@ -1,0 +1,18 @@
+diff --git a/chrome/browser/ui/accelerator_table.cc b/chrome/browser/ui/accelerator_table.cc
+index 6248cc4be03889a3d7b0b5b40f4d85d5bff03d67..f5e46a8b88b9d265a00c9c3d9c07a9358a3d929d 100644
+--- a/chrome/browser/ui/accelerator_table.cc
++++ b/chrome/browser/ui/accelerator_table.cc
+@@ -425,7 +425,12 @@ std::vector<AcceleratorMapping> GetAcceleratorList() {
+ #if DCHECK_IS_ON() && BUILDFLAG(IS_WIN)
+     constexpr int kCtrlAlt = ui::EF_CONTROL_DOWN | ui::EF_ALT_DOWN;
+     for (auto& mapping : *accelerators) {
+-      DCHECK((mapping.modifiers & kCtrlAlt) != kCtrlAlt)
++      // uw: uw's own commands, numbered 56000 to 56999, take Ctrl+Alt keys on
++      // purpose, as Arc for Windows does. A character typed with AltGr, or
++      // with Ctrl+Alt where the layout types one, comes as AltGr, which these
++      // keys do not match. See docs/plans/keyboard-and-mouse.md (T423).
++      DCHECK((mapping.command_id >= 56000 && mapping.command_id < 57000) ||
++             (mapping.modifiers & kCtrlAlt) != kCtrlAlt)
+           << "Accelerators with Ctrl+Alt are reserved by Windows.";
+     }
+ #endif
