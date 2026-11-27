@@ -2052,6 +2052,13 @@ void TabOrganizationController::OnTabStripModelChanged(
     for (const TabStripModelChange::RemovedTab& removed :
          change.GetRemove()->contents) {
       const std::optional<PageId> id = IdFor(removed.tab);
+      // A page whose tab closes is closed in every window. Another window
+      // may read its own tab for it back before it follows, as during a
+      // drag, and must not bring the page back.
+      if (id && removed.remove_reason == TabRemovedReason::kDeleted &&
+          joined_ && !tabs_->closing_all()) {
+        shared_->closed().insert(*id);
+      }
       if (id && removed.remove_reason ==
                     TabRemovedReason::kInsertedIntoOtherTabStrip) {
         // A drag may have moved and nested it on its way out, so it keeps
@@ -2398,16 +2405,7 @@ void TabOrganizationController::Mirror(const std::set<PageId>& moved) {
   } else if (arriving_) {
     drop.before = &*arriving_;
   }
-  std::vector<PageId> had;
-  for (const Page& page : shared_->tree().pages()) {
-    had.push_back(page.id);
-  }
   shared_->tree().Adopt(strip, moved, drop);
-  for (const PageId& id : had) {
-    if (!shared_->tree().Find(id)) {
-      shared_->closed().insert(id);
-    }
-  }
   std::erase_if(shared_->opened(),
                 [this](const PageId& id) { return !shared_->tree().Find(id); });
   LinkRestoredPages();
