@@ -13,6 +13,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -48,6 +49,7 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/color/color_provider.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size_conversions.h"
@@ -203,6 +205,14 @@ class CommandBar::Page : public WebUIContentsWrapperT<UwCommandBarUI>,
   bool HandleKeyboardEvent(
       content::WebContents* source,
       const input::NativeWebKeyboardEvent& event) override {
+#if BUILDFLAG(IS_WIN)
+    // Windows makes its menu key of an Alt pressed alone that nothing took.
+    // The window behind would focus its ⋮ button for it and come to the front,
+    // which closes the command bar. Some keyboards change language with Alt.
+    if (event.windows_key_code == ui::VKEY_MENU) {
+      return true;
+    }
+#endif
     // While held keys are sent, only a key the browser refused comes back
     // here. It stays held for the next try.
     return sending_ ||

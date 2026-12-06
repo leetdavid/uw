@@ -46,9 +46,23 @@ Agreed on 2026-11-01. People download Windows uw from the website, and it update
 | 4. Ships | 5/10 | A Windows path in `pnpm run release`, the update fetcher and its signed feed, the Windows 10 check, the website's download button, Help that follows the reader's system, and the winget package, per [Distribution](#distribution). Done when a preview installs from the website, and updates itself to the next. The fetcher and feed are built; the release path is T368 to T370, and the rest is T371 to T374 |
 | 5. Matches the Mac | 3/10 | The terminal through ConPTY, the mini player's dock-or-float choice, hidden workspace windows, ready workspaces, and the swipe, and Transparency through Mica |
 
+## Keyboards and languages
+
+Started on 2026-12-07 at the owner's request. This table lists what uw does with the Windows keys that change the typing language or type extra characters. A rule that belongs to one feature is stated in that feature's plan and linked here. Add a row whenever such a key is reported or checked, and say how it was checked.
+
+| Key | What uw does | Checked |
+| --- | --- | --- |
+| Alt pressed alone, in the command bar | The command bar stays open with the caret in its field, per [Opening it](command-bar.md#opening-it). | 2026-12-07 with real keys in the VM (T426) |
+| Alt pressed alone, anywhere else | Chromium's own behavior, not changed: the ⋮ button takes the focus. | Seen from the command bar before T426. uw's other panels are not checked |
+| Right Alt as the 한/영 key of a Korean keyboard | Windows hands uw the Hangul key, not Alt. It switches between Korean and English, in the middle of a syllable too, and the command bar stays open. | 2026-12-07 in the VM, uw 0.1.15, Microsoft's Korean keyboard |
+| Win+Space and Left Alt+Shift | Windows changes the input language, and the command bar stays open. | 2026-12-07 in the VM, uw 0.1.15 |
+| AltGr, which sends Ctrl+Alt on many keyboards | It should type its character and run none of uw's Ctrl+Alt keys, per the open question in [Keyboard and mouse](keyboard-and-mouse.md#open-questions). The little window's key has [a rule of its own](little-window.md#windows). | A Polish keyboard for the little window's key (T359). Typing with a German or Polish keyboard is still to check (T423) |
+
 ## Testing
 
 Tests run in the Windows 11 VM on the workstation, as the Mac's real-window tests run in Tart, so nothing opens on the owner's screen. `pnpm run google-check` runs on Windows too before a release.
+
+Since 2026-12-07 the VM's Windows account never locks out (`net accounts /lockoutthreshold:0`, also in the VM's setup script). Chromium checks whether the Windows password is blank by signing in with an empty one, and Windows counts that as a failed sign-in. It remembers the answer in the user data folder, so a PC in normal use is checked once per password, but every test starts with a new folder. Windows 11 locks an account after 10 failed sign-ins in 10 minutes, so a test run locked the VM's account within seconds: SSH into the VM failed until 10 minutes after the run, and a restart did not sign in.
 
 ## Open questions
 

@@ -23,6 +23,7 @@ The decision to replace typing in the address bar is recorded in [ADR 0005](../a
 - A "New blank tab" command opens Chromium's new tab page.
 - A click elsewhere, or switching apps, closes it and keeps what it showed: the text, the caret, the rows, the selected row, and the calculator's card. Every way of opening it shows them again, except Cmd+Shift+P, which starts an empty `>`. Each window keeps its own, with no time limit, until it is used or Escaped. Opening a row, Cmd+Return, Option+Return, and copying an answer forget it. Agreed on 2026-10-26 at the user's request.
 - Escape with text in the field empties the command bar, its `>` or site search chip too. Escape on an empty field closes it. Agreed on 2026-10-26: before, Escape always closed it.
+- On Windows, Alt pressed alone leaves it open with the caret in the field. Before, a lone Alt closed it and put the focus on the ⋮ button, which the user hit when changing language with Right Alt. [Keyboards and languages](windows.md#keyboards-and-languages) lists what the other language keys do. Agreed on 2026-12-07 at the user's request.
 
 ### What it finds
 
@@ -159,6 +160,7 @@ These examples are typed in Hong Kong at 6:24 PM on Tuesday, Oct 20, 2026:
 - What uw learns from picks, aliases, and the default currency are profile prefs. Recorded keys are the same in every profile. A history deletion clears what uw learned.
 - Cmd+Return and Option+Return reach the browser over the searchbox connection the page already has: the page opens with the Cmd or Option flag set, and `UwCommandBarHandler` hands the query's text to its window. Cmd+Shift+P has the handler set the field to `>`, through the searchbox page's `SetInputText`. Shift+Return asks again with inline completion off and the site search keyword, and `UwCommandBarHandler` opens that answer's first match, the typed text itself, without its switch to an open tab. Chromium's searchbox opens nothing when no row is picked, since that path needs the address bar's own popup.
 - The page handles Escape, so the browser holds it with the other keys typed right after Cmd+T, and the page asks the browser to close. When the panel closes for any reason but losing focus, the browser has the page forget its text through the same `SetInputText`.
+- On Windows, a lone Alt that the page leaves alone goes back to Windows, which answers with its menu key. Chromium hands that key from a panel to the window behind it, which focuses its ⋮ button and comes to the front, so the panel loses focus and closes. The browser's side of the command bar's page keeps Alt from going back to Windows.
 - Cmd+Return opens `uw://chat` the way New chat does, and the chat page sends the text as if typed.
 - Each time it shows, the page asks its window for the commands that can run and the workspace's tasks over `uw_command_bar.mojom`, and runs a command, goes to a task, or moves tabs the same way. The list of commands is in `browser/ui/views/tab_organization/command_bar_commands.cc`, beside the code that knows each command's key and whether it can run. The sidebar's code hands the list to the command bar, which cannot depend on it. A tab row finds its task by the address its tab shows.
 - For `@`, the page asks its window for the selected page over `uw_command_bar.mojom` (`GetSelectedPage`), which answers for an http or https tab only, and sends the text back with `AskAboutPage`. The chat's agent adopts that tab as tab 1, as it adopts its own tabs after a restart.
@@ -189,6 +191,7 @@ Each stage is a ticket on the [board](roadmap.md#board), built in this order. Ch
 16. T65: aliases, and recording a key from the result menu into T122's key list.
 17. T399: Shift+Return opens the typed text in a new tab, and the selected tab's task is not a row. Added on 2026-11-24.
 18. T411: holding Shift, Cmd, or Option shows what Return will do. Added on 2026-11-25.
+19. T426: on Windows, Alt pressed alone leaves it open. Added on 2026-12-07.
 
 ## Acceptance checks
 
@@ -212,6 +215,7 @@ Each stage is a ticket on the [board](roadmap.md#board), built in this order. Ch
 18. With `git` typed and the caret after `g`, a click on the page closes the command bar, and Cmd+T shows `git` with the caret after `g` and the same rows; Ctrl+Cmd+T does too. Escape empties the field and leaves the panel open, and a second Escape closes it, so the next Cmd+T opens empty. After a pick, Cmd+Return, Option+Return, or a copied answer, the next Cmd+T opens empty. Cmd+Shift+P opens an empty `>` over kept text. Typing `a` and Escape right after Cmd+T, before the panel has drawn, leaves it open and empty.
 19. With another tab titled `Title Of Awesomeness` open, typing `awesomeness` lists its tab row first, and Shift+Return opens a search for `awesomeness` in a new tab in front, leaving the open tab as it was. Shift+Return on that tab's address opens the page again in a new tab. Shift+Return on `2+2` searches it. On a tab in a task named `Plan trip`, typing `plan` lists no row for `Plan trip`. The footer shows Shift ↵ New tab while text is typed.
 20. With `title` typed and a tab row selected, holding Shift turns Shift ↵ New tab the primary color, fades the other hints and the row's fill to half, and releasing it brings them back. Holding Cmd lights Ask uw and Option lights Run in terminal; Cmd and Shift together light Ask uw. Typing a letter with Shift held ends it, and so does the command bar losing focus. With `>` typed, holding a key changes nothing.
+21. On Windows, with the command bar open in a real window, Right Alt pressed alone and then `a` leave it open with `a` in the field. Left Alt and another `a` leave it open with `aa`.
 
 Run `pnpm run check`, then the focused `unit_tests` and `browser_tests` suites with `pnpm run verify`. Browser tests stay headless.
 

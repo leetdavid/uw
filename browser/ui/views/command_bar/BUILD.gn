@@ -71,4 +71,8 @@ source_set("browser_tests") {
     "//uw/browser/ui/webui/uw_command_bar",
     "//uw/browser/workspaces",
   ]
+  if (is_win) {
+    sources += [ "command_bar_win_browsertest.cc" ]
+    deps += [ "//ui/aura" ]
+  }
 }
