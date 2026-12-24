@@ -76,6 +76,7 @@ Decisions marked agreed in [Product](product.md) are confirmed. The rest, and th
 
 - [Arc-style look plan](plans/arc-style-look.md): the tint and its text color rule, page card and the switch that turns off its margin, tab rows, favorites tiles, task folder rows, and the screenshot review.
 - [Workspaces plan](plans/workspaces.md): Arc-style workspaces you swipe between, several to a profile, and pinned tabs shared by every window of a profile.
+- [Speed and native feel plan](plans/speed-and-native-feel.md): what the overhaul covers, what is measured so far, and what comes first.
 - [Shared tabs plan](plans/shared-tabs.md): a workspace's tabs in every window on it, one live page per tab, and windows that close no tabs.
 - [Shared tabs spike](research/shared-tabs-spike.md): what copying a workspace's tabs into every window costs, and what the rest of Chromium sees.
 - [ADR 0024: a workspace's tabs show in every window](adr/0024-a-workspaces-tabs-show-in-every-window.md): why tabs belong to the workspace and not the window, and why each has one live page.
