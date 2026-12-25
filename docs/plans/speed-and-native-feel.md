@@ -1,6 +1,6 @@
 # Speed and native feel
 
-Status: being scoped with the owner since 2026-12-23. Nothing here is built, and nothing is approved to build beyond the measuring and the spike below.
+Status: being scoped with the owner since 2026-12-23. Nothing here is built. The test, the quick fixes, and the spike are approved; the redesign is not.
 
 uw should never feel slow, and its controls should respond and animate like a Mac app's. A new window should show its workspace's tabs without making a copy of each.
 
@@ -65,3 +65,16 @@ Other costs that repeat across actions:
 - Limits for now, with 50 tabs, for 95% of actions: a new window or a workspace switch in 100 ms, a loaded tab in 50 ms, and a drag step in 8.3 ms. They should all feel instant, so the limits may tighten.
 - Building uw's own interface means uw's controls only, one part at a time and the sidebar first. Chromium's page engine stays.
 - Windows is tested in the VM on the workstation and timed on the owner's Windows PC, since the VM has no GPU.
+
+## Agreed on 2026-12-25, third round
+
+Order of work:
+
+1. A test that opens a window, switches and closes tabs, and drags, and measures the main thread each time, so a fix can be proved.
+2. Quick fixes, meant for 0.1.17, 7/10:
+   - Other workspaces get ready only once the user pauses, in small steps. This changes when T367's rule applies, not the rule. A swipe right after opening a window may be less smooth.
+   - The theme's light or dark and its tint are kept instead of worked out on every use.
+   - A sidebar layout does not work out every row's branch again.
+   - Closing a tab keeps to 50 ms, the limit for a loaded tab.
+3. The spike, 3/10: one tab list per workspace, and one window that switches between the workspaces of its profile by changing its sidebar's list, with no hidden windows. Another profile's workspace still needs its own window, since a Chromium window belongs to one profile for life. It would change [ADR 0009](../adr/0009-switching-workspace-swaps-the-window.md) as well as ADR 0024 and part of ADR 0002.
+4. The owner sees the spike's results before the redesign starts.
