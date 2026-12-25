@@ -1,6 +1,6 @@
 # Speed and native feel
 
-Status: being scoped with the owner since 2026-12-23. The test and the quick fixes are written but not yet tested, per T428 on the [board](roadmap.md#board). The spike is approved and not started; the redesign is not approved.
+Status: being scoped with the owner since 2026-12-23. The quick fixes are written and timed on Windows, per T428 on the [board](roadmap.md#board); the Mac is next. The spike has [its results](#the-spikes-results). The redesign is not approved.
 
 uw should never feel slow, and its controls should respond and animate like a Mac app's. A new window should show its workspace's tabs without making a copy of each.
 
@@ -16,9 +16,10 @@ uw should never feel slow, and its controls should respond and animate like a Ma
 
 | Work | Score | Main consideration |
 | --- | --- | --- |
-| Measure the slow moments | 7/10 | Recorded once on the owner's Mac. A test that repeats it has to come next, so a fix can be proved. |
+| Measure the slow moments | done | `SpeedBenchmarkBrowserTest.MANUAL_*` repeats them on both systems. Drags are measured on the Mac only. |
 | Optimized build | 6/10 | Previews are built with `is_official_build = false`, so without profile-guided or link-time optimization. The gain is not measured, and link-time optimization may need more than the Mac mini's 16 GB. |
-| One tab list per workspace | 3/10 | Chromium's code expects each tab to belong to one window, and uw would draw the sidebar, tasks, and drags itself. |
+| One tab list per workspace | 4/10 | Drawing another window's list works and was small. What is left: a list that outlives its windows, a selected tab for each window, and moving a page to the window that shows it. |
+| A spare window kept ready | 7/10 | Small once windows hold no copies, and not worth it before. |
 
 ## Measured on 2026-12-24
 
@@ -78,3 +79,35 @@ Order of work:
    - Closing a tab keeps to 50 ms, the limit for a loaded tab.
 3. The spike, 3/10: one tab list per workspace, and one window that switches between the workspaces of its profile by changing its sidebar's list, with no hidden windows. Another profile's workspace still needs its own window, since a Chromium window belongs to one profile for life. It would change [ADR 0009](../adr/0009-switching-workspace-swaps-the-window.md) as well as ADR 0024 and part of ADR 0002.
 4. The owner sees the spike's results before the redesign starts.
+
+## Timed on Windows on 2026-12-25
+
+The owner's Windows PC (Ryzen 7950X3D, RTX 4090), 50 tabs with 20 of them in two tasks, a second window on the same workspace, and an unoptimized build. Medians, with the 95th percentile in brackets where there is a limit to keep to.
+
+| Action | Before | With the quick fixes | Limit |
+| --- | --- | --- | --- |
+| Switch to a loaded tab | 50 ms | 15 ms (17) | 50 ms |
+| Close a tab | 48 ms | 17 ms (22) | 50 ms |
+| Open a window, main thread in all | 850 ms | 590 ms | |
+| Open a window, first frame | not measured | 380 ms | 100 ms |
+
+So tabs keep to their limits and a new window does not. About 165 ms of the 590 is making 50 copies, and about 200 ms is the other window sliding the new window's blank tab into its own sidebar.
+
+## The spike's results
+
+Timed the same way, on the branch `spike-one-tab-list`, which is not for `main`. A new window held only its own new tab page, and its sidebar drew the first window's list of 50 tabs, with every row, task, and indent.
+
+| Opening a window | First frame | Main thread in all |
+| --- | --- | --- |
+| With copies and the quick fixes | 380 ms | 590 ms |
+| Drawing the shared list | 213 ms | 206 ms |
+| An empty window, for comparison | 140 ms | 138 ms |
+| A spare window made ahead, sidebar built as it shows | 103 ms | 116 ms |
+| A spare window whose sidebar already draws the shared list | 57 to 73 ms, 84 at worst | 20 ms |
+
+- Dropping copies cuts the main thread's work to about a third. What is left is mostly the window itself, which no change to tabs can remove.
+- Only a spare window keeps to 100 ms in this build. It would be one empty window for each open profile, not one for each workspace. Its memory is not measured.
+- Building the sidebar again over another 50 tabs takes about 50 ms, so one window can switch workspaces within the limit by changing its list. The page it then shows adds about the 15 ms of a tab switch.
+- Chromium asks a window's sidebar about that window's selected tab, which a shared list may not have. One place crashed on it, the window's title. A list also has one selected tab, where each window needs its own.
+- The rows were drawn, not used: clicking, dragging, and closing in a shared list were not tried.
+- An optimized build is not timed yet.
