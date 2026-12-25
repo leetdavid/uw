@@ -19,6 +19,10 @@ namespace ui {
 class Layer;
 }
 
+namespace views {
+class View;
+}
+
 namespace uw {
 
 // Gives one window's toolbar and bookmarks bar the page color of its active
@@ -47,6 +51,11 @@ class PageColors : public TabStripModelObserver,
 
   // Takes the active tab's page color, if it changed.
   void Update();
+
+  // Tells the views in `view` of the new color, all but the sidebar. Neither
+  // its rows nor the pages take the page color, and with many tabs they make up
+  // most of what a theme change costs.
+  void Recolor(views::View* view);
 
   // Keeps what the top of the card shows now on a layer of its own, over the
   // newly colored one, and fades it out.

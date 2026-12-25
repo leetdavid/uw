@@ -2670,3 +2670,34 @@ index a24088e544656cbe911895ef714c7ee08b93fb2e..d15aab299a90a00cf0e9949a80307d3c
    gfx::ScopedCanvas scoped_canvas(canvas);
    const float scale = canvas->UndoDeviceScaleFactor();
  
+diff --git a/ui/views/widget/root_view.cc b/ui/views/widget/root_view.cc
+index cc904642ca82fd5605557880a8d530b106f4c36e..d69897e9e237517289cbcf9bb72df30971c2e0c7 100644
+--- a/ui/views/widget/root_view.cc
++++ b/ui/views/widget/root_view.cc
+@@ -377,6 +377,11 @@ void RootView::ThemeChanged() {
+   View::PropagateThemeChanged();
+ }
+ 
++// static
++void RootView::ThemeChangedIn(View* view) {
++  view->PropagateThemeChanged();
++}
++
+ void RootView::ResetEventHandlers() {
+   explicit_mouse_handler_ = false;
+   mouse_pressed_handler_ = nullptr;
+diff --git a/ui/views/widget/root_view.h b/ui/views/widget/root_view.h
+index 615f203262cf5e876644c25b585cf8e09a0b6f7d..c668a3960189bfbb2e663c9c8a5b2980d0bb5b6e 100644
+--- a/ui/views/widget/root_view.h
++++ b/ui/views/widget/root_view.h
+@@ -88,6 +88,10 @@ class VIEWS_EXPORT RootView : public View,
+   // hierarchy.
+   void ThemeChanged();
+ 
++  // uw: tells only `view` and the views in it, for a change of colors that no
++  // other view shows.
++  static void ThemeChangedIn(View* view);
++
+   // Used to clear event handlers so events aren't captured by old event
+   // handlers, e.g., when the widget is minimized.
+   void ResetEventHandlers();

@@ -6,7 +6,7 @@
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
-#include "chrome/browser/ui/views/frame/browser_widget.h"
+#include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
 #include "chrome/browser/ui/views/frame/top_container_view.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
@@ -14,6 +14,8 @@
 #include "ui/gfx/animation/tween.h"
 #include "ui/views/animation/animation_builder.h"
 #include "ui/views/view.h"
+#include "ui/views/widget/root_view.h"
+#include "ui/views/widget/widget.h"
 #include "uw/browser/ui/look/page_color.h"
 #include "uw/browser/workspaces/workspace_theme.h"
 
@@ -81,8 +83,25 @@ void PageColors::Update() {
     return;
   }
   CrossFade();
-  view_->browser_widget()->UserChangedTheme(
-      BrowserThemeChangeType::kWebAppTheme);
+  Recolor(view_->GetWidget()->GetRootView());
+  // In fullscreen on the Mac the top of the card is in a window of its own.
+  if (view_->top_container()->GetWidget() != view_->GetWidget()) {
+    Recolor(view_->top_container());
+  }
+}
+
+void PageColors::Recolor(views::View* view) {
+  const views::View* sidebar = view_->tab_strip_view();
+  if (view == sidebar) {
+    return;
+  }
+  if (!view->Contains(sidebar)) {
+    views::internal::RootView::ThemeChangedIn(view);
+    return;
+  }
+  for (views::View* child : view->children()) {
+    Recolor(child);
+  }
 }
 
 void PageColors::CrossFade() {
