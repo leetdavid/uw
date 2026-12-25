@@ -232,7 +232,9 @@ void WorkspaceWindow::SetSlide(
   slide_ = std::move(slide);
 }
 
-void WorkspaceWindow::WithPartner(std::string_view id, WindowCallback found) {
+void WorkspaceWindow::WithPartner(std::string_view id,
+                                  WindowCallback found,
+                                  bool ahead) {
   if (id == workspace_) {
     std::move(found).Run(window_);
     return;
@@ -252,7 +254,7 @@ void WorkspaceWindow::WithPartner(std::string_view id, WindowCallback found) {
       manager->user_data_dir().Append(workspace->profile),
       /*incognito=*/false,
       base::BindOnce(&WorkspaceWindow::OpenPartner, weak_factory_.GetWeakPtr(),
-                     workspace->id, std::move(found)));
+                     workspace->id, ahead, std::move(found)));
 }
 
 WorkspaceWindow* WorkspaceWindow::Prepare(std::string_view id) {
@@ -575,6 +577,7 @@ void WorkspaceWindow::SetAnimates(bool animates) {
 }
 
 void WorkspaceWindow::OpenPartner(const std::string& id,
+                                  bool ahead,
                                   WindowCallback found,
                                   Profile* profile) {
   if (!profile || window_->IsDeleteScheduled()) {
@@ -596,6 +599,7 @@ void WorkspaceWindow::OpenPartner(const std::string& id,
   }
   partner->workspace_ = id;
   partner->group_ = group_;
+  partner->opened_ahead_ = ahead;
   partner->SetHidden(true);
   partner->SaveSession();
   partner->changes_.Notify();

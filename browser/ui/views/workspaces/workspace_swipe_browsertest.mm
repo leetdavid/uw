@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -45,6 +46,8 @@
 #include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "ui/base/base_window.h"
+#include "ui/base/idle/idle.h"
+#include "ui/base/idle/scoped_set_idle_state.h"
 #include "ui/base/page_transition_types.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -1036,6 +1039,23 @@ class WorkspaceReadyBrowserTest : public WorkspaceSwipeBrowserTest {
     return ready;
   }
 
+  // Opens a window from `window`, as Cmd+N does, and returns it.
+  static BrowserWindowInterface* OpenWindowFrom(Browser* window) {
+    const std::vector<BrowserWindowInterface*> known =
+        GetAllBrowserWindowInterfaces();
+    chrome::NewWindow(window);
+    BrowserWindowInterface* opened = nullptr;
+    EXPECT_TRUE(base::test::RunUntil([&] {
+      for (BrowserWindowInterface* each : GetAllBrowserWindowInterfaces()) {
+        if (!std::ranges::contains(known, each) &&
+            !WorkspaceWindow::IsHidden(each)) {
+          opened = each;
+        }
+      }
+      return !!opened;
+    }));
+    return opened;
+  }
 
   // Puts what Memory Saver leaves in place of `window`'s page: the page's
   // history, unloaded.
@@ -1044,6 +1064,10 @@ class WorkspaceReadyBrowserTest : public WorkspaceSwipeBrowserTest {
     unloaded->SetWasDiscarded(true);
     return unloaded;
   }
+
+ private:
+  // Whoever uses the computer the tests run on does not hold them back.
+  ui::ScopedSetIdleState paused_{ui::IDLE_STATE_IDLE};
 };
 
 constexpr char kAside[] = "data:text/html,<title>Aside</title>Aside";
@@ -1130,19 +1154,8 @@ IN_PROC_BROWSER_TEST_F(WorkspaceReadyBrowserTest,
   WorkspaceWindow::From(first)->Switch(work_);
   WaitForShown(first, work_);
 
-  const std::vector<BrowserWindowInterface*> known =
-      GetAllBrowserWindowInterfaces();
-  chrome::NewWindow(browser());
-  BrowserWindowInterface* opened = nullptr;
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
-      if (!std::ranges::contains(known, window) &&
-          !WorkspaceWindow::IsHidden(window)) {
-        opened = window;
-      }
-    }
-    return !!opened;
-  }));
+  BrowserWindowInterface* opened = OpenWindowFrom(browser());
+  ASSERT_TRUE(opened);
   ASSERT_EQ(WorkspaceWindow::From(opened)->workspace(), work_);
   BrowserWindowInterface* second = WaitForReady(opened, reading);
   ASSERT_NE(second, first);
@@ -1152,6 +1165,49 @@ IN_PROC_BROWSER_TEST_F(WorkspaceReadyBrowserTest,
   }));
   EXPECT_EQ(second->GetTabStripModel()->GetActiveWebContents()->GetVisibleURL(),
             GURL(kArticle));
+}
+
+// A window opened ahead takes a workspace's many tabs in a slice at a time, so
+// it is pictured once it has them all, and still shows the last used tab.
+IN_PROC_BROWSER_TEST_F(WorkspaceReadyBrowserTest,
+                       AWindowOpenedAheadIsPicturedWithAllItsTabs) {
+  const std::string reading = AddWorkspace("Reading", browser()->GetProfile());
+  WorkspaceWindow::From(browser())->Switch(reading);
+  BrowserWindowInterface* first = WaitForShown(browser(), reading);
+  ASSERT_TRUE(content::NavigateToURL(
+      first->GetTabStripModel()->GetActiveWebContents(), GURL(kArticle)));
+  constexpr int kTabs = 40;
+  for (int i = 1; i < kTabs; ++i) {
+    chrome::AddTabAt(first->GetBrowserForMigrationOnly(), GURL(kAside), -1,
+                     false);
+  }
+  ASSERT_EQ(first->GetTabStripModel()->count(), kTabs);
+  WorkspaceWindow::From(first)->Switch(work_);
+  WaitForShown(first, work_);
+
+  BrowserWindowInterface* opened = OpenWindowFrom(browser());
+  ASSERT_TRUE(opened);
+  BrowserWindowInterface* second = WaitForReady(opened, reading);
+  ASSERT_NE(second, first);
+  EXPECT_GE(second->GetTabStripModel()->count(), kTabs);
+  EXPECT_EQ(second->GetTabStripModel()->GetActiveWebContents()->GetVisibleURL(),
+            GURL(kArticle));
+}
+
+// Getting ready keeps the browser busy long enough to feel, so nothing opens
+// until the user pauses.
+IN_PROC_BROWSER_TEST_F(WorkspaceReadyBrowserTest,
+                       NothingGetsReadyWhileTheUserIsBusy) {
+  std::optional<ui::ScopedSetIdleState> busy(ui::IDLE_STATE_ACTIVE);
+  const std::string reading = AddWorkspace("Reading", browser()->GetProfile());
+  base::RunLoop loop;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, loop.QuitClosure(), base::Seconds(2));
+  loop.Run();
+  EXPECT_TRUE(WorkspaceWindow::From(browser())->Partners().empty());
+
+  busy.reset();
+  EXPECT_TRUE(WaitForReady(browser(), reading));
 }
 
 // A sidebar that changes behind its window is pictured again once the

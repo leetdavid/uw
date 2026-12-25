@@ -61,10 +61,11 @@ class WorkspaceWindow;
 // only the other workspace's tint.
 //
 // Ahead of any slide, the window that shows gets every other workspace ready,
-// one at a time, nearest first, once its own page has drawn: its window opens
-// if it has none, goes in under this one with its page hidden, has its sidebar
-// pictured, and goes behind again. No page loads for it. A sidebar that
-// changes behind is pictured again a second after the changes stop.
+// one at a time, nearest first, once its own page has drawn and while the user
+// pauses: its window opens if it has none and takes in its tabs, goes in under
+// this one with its page hidden, has its sidebar pictured, and goes behind
+// again. No page loads for it. A sidebar that changes behind is pictured again
+// a second after the changes stop.
 class WorkspaceSwipe : public ui::EventHandler,
                        public gfx::AnimationDelegate,
                        public views::ViewObserver,
@@ -229,7 +230,8 @@ class WorkspaceSwipe : public ui::EventHandler,
   // Waits for this window's page to draw, then gets the other workspaces
   // ready.
   void GetReady();
-  // Gets the nearest workspace not ready yet ready, then the next.
+  // Gets the nearest workspace not ready yet ready, then the next, each once
+  // the user pauses.
   void ReadyNext();
   // The nearest workspace whose window is not open or not ready, and not
   // tried yet in this round. Empty when there is none.

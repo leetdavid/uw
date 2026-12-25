@@ -302,13 +302,22 @@ void TabOrganizationController::JoinWorkspace() {
   }
   reveals_ = WorkspaceWindow::ObserveReveals(base::BindRepeating(
       &TabOrganizationController::OnRevealed, base::Unretained(this)));
+  // A window that joins hidden, as one opened for a switch, adds no blank tab
+  // to a workspace that has tabs: it selects the tab the workspace's last
+  // used window shows, and its blank tab closes.
+  const bool behind = blank && WorkspaceWindow::IsHidden(window_);
+  if (behind) {
+    fill_first_ = LastShownPage();
+  }
+  const std::optional<PageId> shown = fill_first_;
   Apply();
-  // A window that joins hidden, as one opened ahead of a switch, adds no
-  // blank tab to a workspace that has tabs: it selects the tab the
-  // workspace's last used window shows, and its blank tab closes.
-  if (blank && WorkspaceWindow::IsHidden(window_) &&
-      shared_->tree().pages().size() > 1) {
-    SelectLastShownTab();
+  // The user waits for a window opened for a switch, so its sidebar is whole
+  // when it shows. One opened ahead fills in a slice at a time.
+  if (behind && !workspace->opened_ahead()) {
+    FillNow();
+  }
+  if (tabs::TabInterface* tab = shown ? TabFor(*shown) : nullptr) {
+    tabs_->ActivateTabAt(tabs_->GetIndexOfTab(tab));
   }
   if (blank && !WorkspaceWindow::IsHidden(window_)) {
     command_bar_requests_.Notify();
@@ -347,8 +356,11 @@ void TabOrganizationController::JoinWorkspace() {
                      weak_factory_.GetWeakPtr()));
 }
 
-void TabOrganizationController::SelectLastShownTab() {
-  FillNow();
+bool TabOrganizationController::filling() const {
+  return filling_ || (!joined_ && base::FeatureList::IsEnabled(kUwSharedTabs));
+}
+
+std::optional<PageId> TabOrganizationController::LastShownPage() const {
   std::optional<PageId> shown;
   GlobalBrowserCollection::GetInstance()->ForEach(
       [&](BrowserWindowInterface* window) {
@@ -360,9 +372,7 @@ void TabOrganizationController::SelectLastShownTab() {
         return !shown;
       },
       BrowserCollection::Order::kActivation);
-  if (tabs::TabInterface* tab = shown ? TabFor(*shown) : nullptr) {
-    tabs_->ActivateTabAt(tabs_->GetIndexOfTab(tab));
-  }
+  return shown;
 }
 
 void TabOrganizationController::Leave() {
@@ -2518,6 +2528,12 @@ void TabOrganizationController::ApplyCopies() {
   }
   constexpr base::TimeDelta kFillSlice = base::Milliseconds(16);
   const base::TimeTicks start = base::TimeTicks::Now();
+  if (const std::optional<PageId> first = std::exchange(fill_first_, {});
+      first && !TabFor(*first)) {
+    if (content::WebContents* source = shared_->PageOf(*first, this)) {
+      AddCopy(*first, source);
+    }
+  }
   for (const Page& page : shared_->tree().pages()) {
     if (TabFor(page.id)) {
       continue;
@@ -2530,24 +2546,28 @@ void TabOrganizationController::ApplyCopies() {
       ScheduleOwnApply();
       return;
     }
-    known_.insert(page.id);
-    std::unique_ptr<content::WebContents> copy = SharedTree::MakeCopy(source);
-    content::WebContents* added = copy.get();
-    tabs_->InsertWebContentsAt(tabs_->count(), std::move(copy),
-                               AddTabTypes::ADD_NONE);
-    if (const tabs::TabInterface* tab = tabs_->GetTabForWebContents(added)) {
-      ids_[tab->GetHandle()] = page.id;
-    }
-    // The session learns a tab's history as it loads, which a copy never
-    // does, so it is told at once, or the window comes back without it.
-    if (SessionService* service =
-            SessionServiceFactory::GetForProfileIfExisting(
-                window_->GetProfile())) {
-      service->TabRestored(added, /*pinned=*/false);
-    }
+    AddCopy(page.id, source);
   }
   filling_ = false;
   known_.clear();
+}
+
+void TabOrganizationController::AddCopy(const PageId& id,
+                                        content::WebContents* page) {
+  known_.insert(id);
+  std::unique_ptr<content::WebContents> copy = SharedTree::MakeCopy(page);
+  content::WebContents* added = copy.get();
+  tabs_->InsertWebContentsAt(tabs_->count(), std::move(copy),
+                             AddTabTypes::ADD_NONE);
+  if (const tabs::TabInterface* tab = tabs_->GetTabForWebContents(added)) {
+    ids_[tab->GetHandle()] = id;
+  }
+  // The session learns a tab's history as it loads, which a copy never does,
+  // so it is told at once, or the window comes back without it.
+  if (SessionService* service = SessionServiceFactory::GetForProfileIfExisting(
+          window_->GetProfile())) {
+    service->TabRestored(added, /*pinned=*/false);
+  }
 }
 
 void TabOrganizationController::ApplyTasks() {

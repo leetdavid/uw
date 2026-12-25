@@ -31,6 +31,7 @@
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/base/idle/idle.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/color/color_id.h"
@@ -50,6 +51,7 @@
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/window/non_client_view.h"
+#include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/ui/glass/glass.h"
 #include "uw/browser/ui/look/tint_painter.h"
 #include "uw/browser/ui/views/workspaces/workspace_switcher.h"
@@ -86,6 +88,11 @@ constexpr base::TimeDelta kGiveUp = base::Seconds(5);
 constexpr base::TimeDelta kReadyAfterShowing = base::Milliseconds(300);
 constexpr base::TimeDelta kReadyPageWait = base::Seconds(3);
 constexpr base::TimeDelta kReadyGiveUp = base::Seconds(8);
+// Opening or picturing a window keeps the browser busy long enough to feel, so
+// each step waits until the user has touched nothing for this long, and looks
+// again this often until then.
+constexpr int kUserPauseSeconds = 1;
+constexpr base::TimeDelta kPauseCheck = base::Milliseconds(500);
 // A sidebar that changed behind its partner is pictured again once its
 // changes stop for this long.
 constexpr base::TimeDelta kStaleAfter = base::Seconds(1);
@@ -404,6 +411,7 @@ void WorkspaceSwipe::RetakePicture(base::OnceClosure taken) {
   if (views::Widget* widget = strip->GetWidget()) {
     widget->LayoutRootViewIfNecessary();
   }
+  stale_timer_.Stop();
   Copy(strip->layer(), strip->GetLocalBounds(),
        base::BindOnce(
            [](base::WeakPtr<WorkspaceSwipe> self, base::OnceClosure taken,
@@ -1123,14 +1131,22 @@ void WorkspaceSwipe::ReadyNext() {
   if (id.empty()) {
     return;
   }
+  if (ui::CalculateIdleState(kUserPauseSeconds) == ui::IDLE_STATE_ACTIVE) {
+    ready_timer_.Start(
+        FROM_HERE, kPauseCheck,
+        base::BindOnce(&WorkspaceSwipe::GetReady, base::Unretained(this)));
+    return;
+  }
   tried_.insert(id);
   const int step = ++ready_step_;
   ready_give_up_.Start(FROM_HERE, kReadyGiveUp,
                        base::BindOnce(&WorkspaceSwipe::EndReadyStep,
                                       base::Unretained(this), step));
   WorkspaceWindow::From(window_)->WithPartner(
-      id, base::BindOnce(&WorkspaceSwipe::OnReadyPartner,
-                         weak_factory_.GetWeakPtr(), step, id));
+      id,
+      base::BindOnce(&WorkspaceSwipe::OnReadyPartner,
+                     weak_factory_.GetWeakPtr(), step, id),
+      /*ahead=*/true);
 }
 
 std::string WorkspaceSwipe::NextToReady() const {
@@ -1168,7 +1184,12 @@ void WorkspaceSwipe::OnReadyPartner(int step,
     EndReadyStep(step);
     return;
   }
-  if (!WorkspaceWindow::From(window_)->PrepareSidebar(id)) {
+  // A window still taking its workspace's tabs asks for its picture itself,
+  // in OnStale(), once it has them.
+  const TabOrganizationController* tabs =
+      TabOrganizationController::From(window);
+  if ((tabs && tabs->filling()) ||
+      !WorkspaceWindow::From(window_)->PrepareSidebar(id)) {
     EndReadyStep(step);
     return;
   }
@@ -1205,7 +1226,7 @@ bool WorkspaceSwipe::NeedsReady() const {
 
 void WorkspaceSwipe::OnSidebarChanged() {
   const WorkspaceWindow* self = WorkspaceWindow::From(window_);
-  if (self && self->hidden() && !picture_.isNull()) {
+  if (self && self->hidden()) {
     stale_timer_.Start(
         FROM_HERE, kStaleAfter,
         base::BindOnce(&WorkspaceSwipe::OnStale, base::Unretained(this)));

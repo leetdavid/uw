@@ -353,6 +353,9 @@ class TabOrganizationController : public TabStripModelObserver,
   base::CallbackListSubscription ObserveCommandBarRequests(
       base::RepeatingClosure callback);
   bool dragging() const { return dragging_; }
+  // Whether a workspace's window still lacks some of the workspace's tabs, as
+  // it is about to join it or has just joined.
+  bool filling() const;
   // A drag of a parent that leaves its branch behind, as with Option held.
   bool dragging_alone() const { return dragging_ && drag_alone_; }
   // Runs as a drag begins and ends.
@@ -398,9 +401,8 @@ class TabOrganizationController : public TabStripModelObserver,
   // Joins the tree of the window's workspace once the window has a tab, with
   // shared tabs on.
   void JoinWorkspace();
-  // Selects the tab that the most recently used other window on the
-  // workspace shows.
-  void SelectLastShownTab();
+  // The page that the most recently used other window on the workspace shows.
+  std::optional<PageId> LastShownPage() const;
   // Leaves the workspace's tree as the window closes, so closing it closes no
   // tab in another window, and once it has closed, so it takes no copies
   // while it waits to be deleted.
@@ -409,6 +411,8 @@ class TabOrganizationController : public TabStripModelObserver,
   // pages that left the tree. A window that just joined shows first and fills
   // in a slice at a time.
   void ApplyCopies();
+  // Adds a tab with a copy of `page`, another window's tab for `id`.
+  void AddCopy(const PageId& id, content::WebContents* page);
   // Fills in every copy the window still lacks at once, as before it takes
   // the pages of a window that closes.
   void FillNow();
@@ -551,6 +555,8 @@ class TabOrganizationController : public TabStripModelObserver,
   // copy.
   bool filling_ = false;
   bool fill_now_ = false;
+  // The page a window that is filling in takes first.
+  std::optional<PageId> fill_first_;
   std::set<PageId> known_;
   std::optional<PageId> active_;
   std::optional<PageId> previous_active_;

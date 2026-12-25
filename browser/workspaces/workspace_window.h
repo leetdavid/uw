@@ -81,6 +81,9 @@ class WorkspaceWindow : public views::WidgetObserver,
   const std::string& workspace() const { return workspace_; }
   bool hidden() const { return hidden_; }
   bool keeper() const { return keeper_; }
+  // Whether the window was opened before anything needed it, so it may take
+  // its time.
+  bool opened_ahead() const { return opened_ahead_; }
   // True while the window closes for a deleted workspace.
   bool forgetting() const { return forget_; }
   // In place of closing, with shared tabs: the window hides and keeps its
@@ -107,8 +110,10 @@ class WorkspaceWindow : public views::WidgetObserver,
   // The sidebar's slide, which ends in Switch. Null takes it away.
   void SetSlide(base::RepeatingCallback<void(const std::string&)> slide);
   // Gives `found` this group's window for workspace `id`, opened hidden if
-  // there is none yet.
-  void WithPartner(std::string_view id, WindowCallback found);
+  // there is none yet, and `ahead` of any need for it.
+  void WithPartner(std::string_view id,
+                   WindowCallback found,
+                   bool ahead = false);
   // Puts this group's window for workspace `id` just under this one, where
   // it draws unseen and its page loads, and returns it. Neither window plays
   // macOS's animation while both are on screen. Null when it is not open yet.
@@ -203,6 +208,7 @@ class WorkspaceWindow : public views::WidgetObserver,
   // showed the window while it is hidden.
   void OnShownElsewhere();
   void OpenPartner(const std::string& id,
+                   bool ahead,
                    WindowCallback found,
                    Profile* profile);
   void SaveSession();
@@ -219,6 +225,7 @@ class WorkspaceWindow : public views::WidgetObserver,
   std::string group_;
   bool hidden_ = false;
   bool keeper_ = false;
+  bool opened_ahead_ = false;
   // Set while the window waits under its partner to draw.
   bool revealing_ = false;
   // Set while the window is under its partner, hidden or on its way up.
