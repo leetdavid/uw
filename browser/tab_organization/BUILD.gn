@@ -50,7 +50,10 @@ source_set("tab_organization") {
     "//uw/browser/workspaces",
   ]
   if (is_win) {
-    deps += [ "//uw/browser/ui/tray" ]
+    deps += [
+      "//ui/aura",
+      "//uw/browser/ui/tray",
+    ]
   }
 }
 

@@ -55,6 +55,7 @@
 #include "uw/browser/workspaces/workspace_window.h"
 
 #if BUILDFLAG(IS_WIN)
+#include "ui/aura/window_occlusion_tracker.h"
 #include "uw/browser/ui/tray/uw_tray.h"
 #endif
 
@@ -2472,6 +2473,10 @@ void TabOrganizationController::Apply() {
   {
     base::AutoReset<bool> guard(&applying_, true);
     base::AutoReset<bool> filling(&g_filling_a_window, filling_);
+#if BUILDFLAG(IS_WIN)
+    // Which windows cover which is worked out once, not for each tab.
+    aura::WindowOcclusionTracker::ScopedPause pause_occlusion;
+#endif
     base::WeakPtr<TabOrganizationController> self = weak_factory_.GetWeakPtr();
     ApplyCopies();
     // Closing a window's last tab closes the window.
