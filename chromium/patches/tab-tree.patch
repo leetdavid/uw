@@ -2236,7 +2236,7 @@ index e8d8cb4facb9428bab15389a8fb137ada0982a21..8cbf6b357ecb61284c66b00531e5d314
      base::RecordAction(base::UserMetricsAction("CloseTab_Active"));
    } else {
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
-index 6641560e2f254670b98975cfd02c81c3ed5ceea7..beb765161ab646d0a1400122df19462cf5ede66f 100644
+index 6641560e2f254670b98975cfd02c81c3ed5ceea7..ce3920c14489f051cd3e38e05b03bc2ab73f83ab 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
 @@ -14,6 +14,7 @@
@@ -2247,7 +2247,16 @@ index 6641560e2f254670b98975cfd02c81c3ed5ceea7..beb765161ab646d0a1400122df19462c
  
  namespace {
  constexpr int kIconDesignWidth = 16;
-@@ -94,6 +95,9 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
+@@ -53,6 +54,8 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
+                         : LayoutConstant::kVerticalTabHeight);
+   views::ProposedLayout layouts;
+   layouts.host_size = gfx::Size(width, height);
++  // uw: room for every child at once, uw's own included.
++  layouts.child_layouts.reserve(TabView().children().size());
+ 
+   gfx::Rect bounds_remaining = gfx::Rect(layouts.host_size);
+   bounds_remaining.Inset(TabView().tab_styling()->GetContentsInsets());
+@@ -94,6 +97,9 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
      }
    }
  

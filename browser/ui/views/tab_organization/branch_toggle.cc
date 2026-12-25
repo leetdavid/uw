@@ -8,6 +8,7 @@
 #include <string>
 
 #include "base/functional/bind.h"
+#include "base/memory/stack_allocated.h"
 #include "base/strings/string_number_conversions.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/grit/generated_resources.h"
@@ -40,6 +41,43 @@ constexpr SkAlpha kCountAlpha = 0x8C;
 SkColor TextColor(const views::View* view) {
   return view->GetColorProvider()->GetColor(
       kColorTabForegroundInactiveFrameActive);
+}
+
+// What AddBranchControls() added to a row.
+struct RowControls {
+  STACK_ALLOCATED();
+
+ public:
+  BranchToggle* toggle = nullptr;
+  HiddenCount* count = nullptr;
+  ChatMark* mark = nullptr;
+  KeptMark* kept = nullptr;
+  SplitMark* split = nullptr;
+  KeyHint* hint = nullptr;
+};
+
+// Sets `found` to `view` if that is what it is. Nothing derives from a row's
+// controls, so this skips ChildOfClass()'s walk up from the class of `view`.
+template <typename T>
+void Take(views::View* view, T*& found) {
+  if (view->GetClassMetaData() == T::MetaData()) {
+    found = static_cast<T*>(view);
+  }
+}
+
+// Every row looks for its controls each time it is laid out, so it finds them
+// in one pass.
+RowControls ControlsOf(views::View* row) {
+  RowControls found;
+  for (views::View* child : row->children()) {
+    Take(child, found.toggle);
+    Take(child, found.count);
+    Take(child, found.mark);
+    Take(child, found.kept);
+    Take(child, found.split);
+    Take(child, found.hint);
+  }
+  return found;
 }
 
 }  // namespace
@@ -186,83 +224,63 @@ void LayOutBranchControls(views::View* icon,
                           views::View* title,
                           bool hovered,
                           views::ProposedLayout& layout) {
-  views::View* row = icon->parent();
-  BranchToggle* toggle = ChildOfClass<BranchToggle>(row);
-  HiddenCount* count = ChildOfClass<HiddenCount>(row);
-  ChatMark* mark = ChildOfClass<ChatMark>(row);
-  KeptMark* kept = ChildOfClass<KeptMark>(row);
-  SplitMark* split = ChildOfClass<SplitMark>(row);
-  KeyHint* hint = ChildOfClass<KeyHint>(row);
-  if (!toggle || !count || !mark || !kept || !split || !hint) {
+  const RowControls controls = ControlsOf(icon->parent());
+  if (!controls.toggle || !controls.count || !controls.mark || !controls.kept ||
+      !controls.split || !controls.hint) {
     return;
   }
   views::ChildLayout* icon_layout = layout.GetLayoutFor(icon);
   views::ChildLayout* title_layout = layout.GetLayoutFor(title);
   const bool titled = icon_layout && icon_layout->visible && title_layout &&
                       title_layout->visible;
-  const bool branch = titled && toggle->descendants() > 0;
+  const bool branch = titled && controls.toggle->descendants() > 0;
 
-  gfx::Rect toggle_bounds(toggle->GetPreferredSize());
-  if (icon_layout) {
-    toggle_bounds.set_origin(icon_layout->bounds.CenterPoint() -
-                             toggle_bounds.CenterPoint().OffsetFromOrigin());
-  }
+  gfx::Rect toggle_bounds;
   const bool show_toggle = branch && hovered;
   if (show_toggle) {
+    toggle_bounds.set_size(controls.toggle->GetPreferredSize());
+    toggle_bounds.set_origin(icon_layout->bounds.CenterPoint() -
+                             toggle_bounds.CenterPoint().OffsetFromOrigin());
     icon_layout->visible = false;
   }
 
-  // A kept tab's anchor ends its row, after a chat's state and the hidden
-  // count.
-  gfx::Rect kept_bounds(kept->GetPreferredSize());
-  const bool show_kept = titled && kept->kept();
-  if (show_kept) {
-    gfx::Rect& text = title_layout->bounds;
-    kept_bounds.set_origin({text.right() - kept_bounds.width(),
-                            text.CenterPoint().y() - kept_bounds.height() / 2});
-    text.set_width(std::max(0, text.width() - kept_bounds.width()));
-  }
+  // Gives `view` the end of the title's room, and `gap` before it. A hidden
+  // view needs no bounds, and measuring it takes time.
+  const auto end_of_title = [&](const views::View* view, bool show, int gap) {
+    gfx::Rect bounds;
+    if (show) {
+      gfx::Rect& text = title_layout->bounds;
+      bounds.set_size(view->GetPreferredSize());
+      bounds.set_origin({text.right() - bounds.width(),
+                         text.CenterPoint().y() - bounds.height() / 2});
+      text.set_width(std::max(0, text.width() - bounds.width() - gap));
+    }
+    return bounds;
+  };
 
-  // The split icon of a side-by-side pair's top row comes before it.
-  gfx::Rect split_bounds(split->GetPreferredSize());
-  const bool show_split = titled && split->ShownOnRow(hovered);
-  if (show_split) {
-    gfx::Rect& text = title_layout->bounds;
-    split_bounds.set_origin(
-        {text.right() - split_bounds.width(),
-         text.CenterPoint().y() - split_bounds.height() / 2});
-    text.set_width(std::max(0, text.width() - split_bounds.width()));
-  }
-
-  // A chat's state comes next, after the hidden count.
-  gfx::Rect mark_bounds(mark->GetPreferredSize());
-  const bool show_mark = titled && mark->shown();
-  if (show_mark) {
-    gfx::Rect& text = title_layout->bounds;
-    mark_bounds.set_origin({text.right() - mark_bounds.width(),
-                            text.CenterPoint().y() - mark_bounds.height() / 2});
-    text.set_width(std::max(0, text.width() - mark_bounds.width() - kCountGap));
-  }
-
-  gfx::Rect count_bounds(count->GetPreferredSize());
-  const bool show_count = branch && toggle->collapsed();
-  if (show_count) {
-    gfx::Rect& text = title_layout->bounds;
-    count_bounds.set_origin(
-        {text.right() - count_bounds.width(),
-         text.CenterPoint().y() - count_bounds.height() / 2});
-    text.set_width(
-        std::max(0, text.width() - count_bounds.width() - kCountGap));
-  }
+  // A kept tab's anchor ends its row. Before it come the split icon of a
+  // side-by-side pair's top row, a chat's state, and the hidden count.
+  const bool show_kept = titled && controls.kept->kept();
+  const gfx::Rect kept_bounds = end_of_title(controls.kept, show_kept, 0);
+  const bool show_split = titled && controls.split->ShownOnRow(hovered);
+  const gfx::Rect split_bounds = end_of_title(controls.split, show_split, 0);
+  const bool show_mark = titled && controls.mark->shown();
+  const gfx::Rect mark_bounds =
+      end_of_title(controls.mark, show_mark, kCountGap);
+  const bool show_count = branch && controls.toggle->collapsed();
+  const gfx::Rect count_bounds =
+      end_of_title(controls.count, show_count, kCountGap);
 
   // Appending can move the layouts that `icon_layout` and `title_layout`
   // point to, so it comes last.
-  layout.child_layouts.push_back({toggle, show_toggle, toggle_bounds});
-  layout.child_layouts.push_back({count, show_count, count_bounds});
-  layout.child_layouts.push_back({mark, show_mark, mark_bounds});
-  layout.child_layouts.push_back({kept, show_kept, kept_bounds});
-  layout.child_layouts.push_back({split, show_split, split_bounds});
-  layout.child_layouts.push_back({hint, true, gfx::Rect(layout.host_size)});
+  layout.child_layouts.insert(
+      layout.child_layouts.end(),
+      {{controls.toggle, show_toggle, toggle_bounds},
+       {controls.count, show_count, count_bounds},
+       {controls.mark, show_mark, mark_bounds},
+       {controls.kept, show_kept, kept_bounds},
+       {controls.split, show_split, split_bounds},
+       {controls.hint, true, gfx::Rect(layout.host_size)}});
 }
 
 }  // namespace uw
