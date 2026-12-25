@@ -1,6 +1,6 @@
 # Speed and native feel
 
-Status: being scoped with the owner since 2026-12-23. Nothing here is built. The test, the quick fixes, and the spike are approved; the redesign is not.
+Status: being scoped with the owner since 2026-12-23. The test and the quick fixes are written but not yet tested, per T428 on the [board](roadmap.md#board). The spike is approved and not started; the redesign is not approved.
 
 uw should never feel slow, and its controls should respond and animate like a Mac app's. A new window should show its workspace's tabs without making a copy of each.
 
