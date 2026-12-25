@@ -8,6 +8,7 @@
 
 #include "ui/gfx/color_conversions.h"
 #include "ui/gfx/color_utils.h"
+#include "uw/components/look/remember.h"
 
 namespace uw {
 namespace {
@@ -57,6 +58,26 @@ bool IsReadable(const Tint& tint) {
   return ContrastOn(tint, TextColorOn(tint)) >= kReadableContrast;
 }
 
+Tint ReadableTintFrom(SkColor picked) {
+  const Tint exact = NeighborsOf(picked);
+  if (IsReadable(exact)) {
+    return exact;
+  }
+  const Oklch oklch = OklchOf(picked);
+  for (int step = 1; step <= kLightnessSteps; ++step) {
+    for (float direction : {-1.0f, 1.0f}) {
+      Oklch nudged = oklch;
+      nudged.l = std::clamp(oklch.l + direction * step * kLightnessStep, 0.0f,
+                            1.0f);
+      const Tint tint = NeighborsOf(ColorOf(nudged));
+      if (IsReadable(tint)) {
+        return tint;
+      }
+    }
+  }
+  return exact;
+}
+
 }  // namespace
 
 Oklch OklchOf(SkColor color) {
@@ -88,23 +109,7 @@ SkColor ColorOf(const Oklch& oklch) {
 }
 
 Tint TintFrom(SkColor picked) {
-  const Tint exact = NeighborsOf(picked);
-  if (IsReadable(exact)) {
-    return exact;
-  }
-  const Oklch oklch = OklchOf(picked);
-  for (int step = 1; step <= kLightnessSteps; ++step) {
-    for (float direction : {-1.0f, 1.0f}) {
-      Oklch nudged = oklch;
-      nudged.l = std::clamp(oklch.l + direction * step * kLightnessStep, 0.0f,
-                            1.0f);
-      const Tint tint = NeighborsOf(ColorOf(nudged));
-      if (IsReadable(tint)) {
-        return tint;
-      }
-    }
-  }
-  return exact;
+  return Remember(picked, [picked] { return ReadableTintFrom(picked); });
 }
 
 SkColor MiddleOf(const Tint& tint) {

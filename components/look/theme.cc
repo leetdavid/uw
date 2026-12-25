@@ -6,8 +6,10 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <tuple>
 
 #include "ui/gfx/color_utils.h"
+#include "uw/components/look/remember.h"
 #include "uw/components/look/tint.h"
 
 namespace uw {
@@ -47,15 +49,18 @@ constexpr float kLightnessStep = 0.01f;
 // `color` made lighter under dark text, or darker under light text, until the
 // text reads on it.
 SkColor ReadableUnder(SkColor color, SkColor text) {
-  Oklch oklch = OklchOf(color);
-  const float step =
-      color_utils::IsDark(text) ? kLightnessStep : -kLightnessStep;
-  while (color_utils::GetContrastRatio(color, text) < kReadableContrast &&
-         oklch.l > 0 && oklch.l < 1) {
-    oklch.l = std::clamp(oklch.l + step, 0.0f, 1.0f);
-    color = ColorOf(oklch);
-  }
-  return color;
+  return Remember(std::tuple(color, text), [color, text] {
+    SkColor readable = color;
+    Oklch oklch = OklchOf(color);
+    const float step =
+        color_utils::IsDark(text) ? kLightnessStep : -kLightnessStep;
+    while (color_utils::GetContrastRatio(readable, text) < kReadableContrast &&
+           oklch.l > 0 && oklch.l < 1) {
+      oklch.l = std::clamp(oklch.l + step, 0.0f, 1.0f);
+      readable = ColorOf(oklch);
+    }
+    return readable;
+  });
 }
 
 // The field's full color at `x`.
@@ -117,8 +122,11 @@ SkColor WithBrightness(SkColor color, int brightness) {
 }
 
 SkColor ColorAsShown(const Theme& theme, SkColor color) {
-  return WithBrightness(WithIntensity(color, theme.intensity),
-                        theme.brightness);
+  return Remember(
+      std::tuple(color, theme.intensity, theme.brightness), [&theme, color] {
+        return WithBrightness(WithIntensity(color, theme.intensity),
+                              theme.brightness);
+      });
 }
 
 bool IsDarkTheme(const Theme& theme) {

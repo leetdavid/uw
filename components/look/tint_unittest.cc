@@ -116,6 +116,20 @@ TEST(TintTest, ANudgedPickKeepsItsHue) {
   EXPECT_NEAR(Turn(tint.start, tint.end), 320, 3);
 }
 
+// Tints are remembered, but each color still gets its own, however many come
+// between two asks.
+TEST(TintTest, AColorAskedForAgainGetsTheSameTint) {
+  const Tint teal = TintFrom(kTeal);
+  for (int gray = 0; gray <= 0xFF; ++gray) {
+    TintFrom(SkColorSetRGB(gray, gray, gray));
+  }
+  EXPECT_NE(TintFrom(kTomato).start, teal.start);
+  for (int time = 0; time < 2; ++time) {
+    EXPECT_EQ(TintFrom(kTeal).start, teal.start);
+    EXPECT_EQ(TintFrom(kTeal).end, teal.end);
+  }
+}
+
 TEST(TintTest, ActiveTabIsWhiteOnLightAndTranslucentOnDark) {
   EXPECT_EQ(ActiveTabOn(TintFrom(kDefaultLightTint)), SK_ColorWHITE);
   const Tint dark = TintFrom(kIndigo);

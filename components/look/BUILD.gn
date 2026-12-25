@@ -2,6 +2,7 @@
 # dependencies, so they are tested without a window.
 source_set("look") {
   sources = [
+    "remember.h",
     "theme.cc",
     "theme.h",
     "tint.cc",
@@ -9,6 +10,7 @@ source_set("look") {
   ]
   public_deps = [ "//skia" ]
   deps = [
+    "//base",
     "//ui/gfx",
     "//ui/gfx:color_utils",
   ]
