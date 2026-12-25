@@ -1,3 +1,27 @@
+diff --git a/chrome/browser/themes/theme_service.h b/chrome/browser/themes/theme_service.h
+index 445c213eeab859b9ff7b6b8a8451fea0449a4ac9..249339010374e3fbbc89c5c76d9bc735d7b683d3 100644
+--- a/chrome/browser/themes/theme_service.h
++++ b/chrome/browser/themes/theme_service.h
+@@ -20,6 +20,7 @@
+ #include "chrome/browser/themes/theme_helper.h"
+ #include "components/keyed_service/core/keyed_service.h"
+ #include "components/prefs/pref_change_registrar.h"
++#include "components/prefs/pref_member.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "extensions/common/extension_id.h"
+ #include "ui/base/mojom/themes.mojom.h"
+@@ -390,6 +391,11 @@ class ThemeService : public KeyedService,
+   raw_ptr<Profile> profile_;
+   PrefChangeRegistrar pref_change_registrar_;
+ 
++  // uw: settings every color lookup asks for, many times in each row a sidebar
++  // draws.
++  BooleanPrefMember follows_device_;
++  IntegerPrefMember color_scheme_;
++
+   const raw_ref<const ThemeHelper> theme_helper_;
+   scoped_refptr<CustomThemeSupplier> theme_supplier_;
+ 
 diff --git a/chrome/browser/ui/color/BUILD.gn b/chrome/browser/ui/color/BUILD.gn
 index f3f7ea8c06809a546c7c59a268bd68a75d9ad6a2..f2c6d780f291629c3da201304aa6e931b50c5673 100644
 --- a/chrome/browser/ui/color/BUILD.gn
@@ -1267,7 +1291,7 @@ index 6c489fb0e2d75d7ba400e46caa38b5e446d9a24e..82cdd3bb8411dea5d933c65377160dae
      auto* theme_service = ThemeServiceFactory::GetForProfile(
          GetBrowserView()->browser()->GetProfile());
 diff --git a/chrome/browser/themes/theme_service.cc b/chrome/browser/themes/theme_service.cc
-index 7451b98b9c3f598f5fe8f9bbbc2e505b938c2fce..3199f87ac4b3e5dfff13c83954c7aab4bf3ba1b8 100644
+index 7451b98b9c3f598f5fe8f9bbbc2e505b938c2fce..48e10c9b984d63ebfa14d581bde85e2a47eb3e4f 100644
 --- a/chrome/browser/themes/theme_service.cc
 +++ b/chrome/browser/themes/theme_service.cc
 @@ -72,6 +72,7 @@
@@ -1286,7 +1310,17 @@ index 7451b98b9c3f598f5fe8f9bbbc2e505b938c2fce..3199f87ac4b3e5dfff13c83954c7aab4
  #if BUILDFLAG(IS_LINUX)
    registry->RegisterIntegerPref(prefs::kSystemTheme,
                                  static_cast<int>(ui::GetDefaultSystemTheme()));
-@@ -405,6 +407,14 @@ void ThemeService::Init() {
+@@ -345,6 +347,9 @@ ThemeService::~ThemeService() = default;
+ void ThemeService::Init() {
+   theme_helper_->DCheckCalledOnValidSequence();
+ 
++  follows_device_.Init(prefs::kBrowserFollowsSystemThemeColors,
++                       profile_->GetPrefs());
++  color_scheme_.Init(prefs::kBrowserColorScheme, profile_->GetPrefs());
+   InitFromPrefs();
+ 
+   // ThemeObserver should be constructed before calling
+@@ -405,6 +410,14 @@ void ThemeService::Init() {
    pref_change_registrar_.Add(
        prefs::kUserColor, base::BindRepeating(&ThemeService::NotifyThemeChanged,
                                               base::Unretained(this)));
@@ -1301,7 +1335,29 @@ index 7451b98b9c3f598f5fe8f9bbbc2e505b938c2fce..3199f87ac4b3e5dfff13c83954c7aab4
  }
  
  void ThemeService::Shutdown() {
-@@ -765,6 +775,13 @@ ui::ColorProviderKey ThemeService::GetColorProviderKey(
+@@ -500,10 +513,7 @@ bool ThemeService::UsingDeviceTheme() const {
+ #elif BUILDFLAG(IS_WIN)
+   // Always respect the profile preference on Windows. In the default case the
+   // preference starts disabled.
+-  return profile_->GetPrefs()
+-      ->FindPreference(prefs::kBrowserFollowsSystemThemeColors)
+-      ->GetValue()
+-      ->GetBool();
++  return follows_device_.GetValue();
+ #else
+   // Only ChromeOS and Windows have this toggle.
+   return false;
+@@ -690,8 +700,7 @@ void ThemeService::SetBrowserColorScheme(
+ }
+ 
+ ThemeService::BrowserColorScheme ThemeService::GetBrowserColorScheme() const {
+-  return static_cast<BrowserColorScheme>(
+-      profile_->GetPrefs()->GetInteger(prefs::kBrowserColorScheme));
++  return static_cast<BrowserColorScheme>(color_scheme_.GetValue());
+ }
+ 
+ bool ThemeService::BrowserUsesDarkColors() const {
+@@ -765,6 +774,13 @@ ui::ColorProviderKey ThemeService::GetColorProviderKey(
      key.custom_theme = GetThemeSupplier();
    }
  
