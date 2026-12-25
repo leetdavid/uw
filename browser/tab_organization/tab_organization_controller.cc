@@ -310,11 +310,12 @@ void TabOrganizationController::JoinWorkspace() {
     fill_first_ = LastShownPage();
   }
   const std::optional<PageId> shown = fill_first_;
-  Apply();
-  // The user waits for a window opened for a switch, so its sidebar is whole
-  // when it shows. One opened ahead fills in a slice at a time.
-  if (behind && !workspace->opened_ahead()) {
-    FillNow();
+  {
+    // The user waits for a window opened with Cmd+N or for a switch, so its
+    // sidebar is whole when it shows. One opened ahead, or at launch, fills in
+    // a slice at a time.
+    base::AutoReset<bool> now(&fill_now_, blank && !workspace->opened_ahead());
+    Apply();
   }
   if (tabs::TabInterface* tab = shown ? TabFor(*shown) : nullptr) {
     tabs_->ActivateTabAt(tabs_->GetIndexOfTab(tab));

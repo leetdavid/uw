@@ -1397,9 +1397,9 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, AnUnusedBlankTabGoesWhenUwQuits) {
   }
 }
 
-// A new window on a workspace with many tabs shows at once and fills in with
-// copies after, a slice at a time, while every page keeps its place.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ANewWindowFillsInAfterItShows) {
+// A new window on a workspace with many tabs takes in every copy at once, so
+// its sidebar shows whole, and every page keeps its place.
+IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ANewWindowHasEveryTabAtOnce) {
   Browser* first = browser();
   constexpr int kPages = 40;
   for (int i = 0; i < kPages; ++i) {
@@ -1436,23 +1436,22 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ANewWindowFillsInAfterItShows) {
     return copies;
   };
 
-  // The window joins as soon as it has its blank tab, takes in a first
-  // slice of copies, and gives way to the next task.
+  // The window joins as soon as it has its blank tab, and has every copy by the
+  // next task.
   const std::vector<BrowserWindowInterface*> known =
       GetAllBrowserWindowInterfaces();
   chrome::ExecuteCommand(first, IDC_NEW_WINDOW);
   Browser* fresh = NewWindow(known);
   ASSERT_TRUE(fresh);
-  int first_slice = -1;
+  int at_once = -1;
   base::RunLoop next_task;
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindLambdaForTesting([&] {
-        first_slice = copies(fresh);
+        at_once = copies(fresh);
         next_task.Quit();
       }));
   next_task.Run();
-  EXPECT_GT(first_slice, 0);
-  EXPECT_LT(first_slice, static_cast<int>(before.size()));
+  EXPECT_EQ(at_once, static_cast<int>(before.size()));
   EXPECT_EQ(pages(first), before);
 
   ASSERT_TRUE(base::test::RunUntil([&] {
