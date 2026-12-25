@@ -121,6 +121,9 @@ class TabOrganizationController : public TabStripModelObserver,
       BrowserWindowInterface* window,
       content::WebContents* page,
       const std::map<std::string, std::string>& extra_data);
+  // True while a window takes in its workspace's tabs, which its sidebar shows
+  // where they are instead of sliding each one in.
+  static bool IsFillingAWindow();
   // Asked before `window` closes. With shared tabs, another window on its
   // workspace takes the window's live pages, and the window closes. The last
   // window on the workspace keeps the workspace's tabs instead: it hides, and

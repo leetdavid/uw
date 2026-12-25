@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1398,7 +1399,8 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, AnUnusedBlankTabGoesWhenUwQuits) {
 }
 
 // A new window on a workspace with many tabs takes in every copy at once, so
-// its sidebar shows whole, and every page keeps its place.
+// its sidebar shows whole with nothing sliding in, and every page keeps its
+// place.
 IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ANewWindowHasEveryTabAtOnce) {
   Browser* first = browser();
   constexpr int kPages = 40;
@@ -1444,14 +1446,26 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ANewWindowHasEveryTabAtOnce) {
   Browser* fresh = NewWindow(known);
   ASSERT_TRUE(fresh);
   int at_once = -1;
+  std::set<int> heights;
   base::RunLoop next_task;
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindLambdaForTesting([&] {
         at_once = copies(fresh);
+        BrowserView::GetBrowserViewForBrowser(fresh)
+            ->GetWidget()
+            ->LayoutRootViewIfNecessary();
+        for (int i = 0; i < fresh->tab_strip_model()->count(); ++i) {
+          heights.insert(
+              RowOf(fresh, fresh->tab_strip_model()->GetTabAtIndex(i))
+                  ->height());
+        }
         next_task.Quit();
       }));
   next_task.Run();
   EXPECT_EQ(at_once, static_cast<int>(before.size()));
+  // The first layout puts each row in its place, instead of sliding it in.
+  EXPECT_THAT(heights, testing::ElementsAre(
+                           RowOf(first, tabs->GetTabAtIndex(0))->height()));
   EXPECT_EQ(pages(first), before);
 
   ASSERT_TRUE(base::test::RunUntil([&] {

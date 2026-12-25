@@ -66,6 +66,7 @@ constexpr size_t kMaxUndoActions = 100;
 TabOrganizationController::LinksFromAnotherApp* g_links_from_another_app =
     nullptr;
 bool g_dropping_links = false;
+bool g_filling_a_window = false;
 
 // Sideways movement counts once it passes a dead zone, so a wobbly drag keeps
 // its depth. Then each indent is a level.
@@ -620,6 +621,11 @@ TabOrganizationController* TabOrganizationController::From(
     TabStripModel* model) {
   tabs::TabInterface* tab = model ? model->GetActiveTab() : nullptr;
   return tab ? From(tab->GetBrowserWindowInterface()) : nullptr;
+}
+
+// static
+bool TabOrganizationController::IsFillingAWindow() {
+  return g_filling_a_window;
 }
 
 // static
@@ -2465,6 +2471,7 @@ void TabOrganizationController::Apply() {
   }
   {
     base::AutoReset<bool> guard(&applying_, true);
+    base::AutoReset<bool> filling(&g_filling_a_window, filling_);
     base::WeakPtr<TabOrganizationController> self = weak_factory_.GetWeakPtr();
     ApplyCopies();
     // Closing a window's last tab closes the window.
