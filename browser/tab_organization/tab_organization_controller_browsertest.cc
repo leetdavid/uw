@@ -1657,6 +1657,26 @@ IN_PROC_BROWSER_TEST_F(TabOrganizationControllerBrowserTest,
             tabs()->count() / 2);
 }
 
+// Each frame of a row that slides lays the sidebar out again. That works out
+// where the rows go only when one of them changed, or a frame took time for
+// every row the sidebar has (T428).
+IN_PROC_BROWSER_TEST_F(TabOrganizationControllerBrowserTest,
+                       LayingTheSidebarOutAgainWorksNothingOut) {
+  for (int i = 0; i < 5; ++i) {
+    NewTab();
+  }
+  views::View* container = ViewsOfClass("UnpinnedTabContainerView")[0];
+  auto* layout = static_cast<TabCollectionAnimatingLayoutManager*>(
+      container->GetLayoutManager());
+  const int before = layout->target_calculations_for_testing();
+  container->parent()->InvalidateLayout();
+  container->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_EQ(layout->target_calculations_for_testing(), before);
+  container->children().front()->InvalidateLayout();
+  container->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_GT(layout->target_calculations_for_testing(), before);
+}
+
 // Chromium rewrites the session file after every 250 changes, which takes
 // long enough with many tabs to stall a drag. A drag holds the rewrite until a
 // moment after the drop (T400).

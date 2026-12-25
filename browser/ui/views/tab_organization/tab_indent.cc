@@ -52,6 +52,7 @@ std::vector<const tabs::TabInterface*> TabsShownBy(TabCollectionNode* parent,
         }
       }
     }
+    break;
   }
   return shown;
 }
