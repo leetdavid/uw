@@ -1647,6 +1647,11 @@ IN_PROC_BROWSER_TEST_F(TabOrganizationControllerBrowserTest,
     wait.Run();
   }
   const int before = layout->target_calculations_for_testing();
+  // However many rows change, nothing is worked out before a layout.
+  for (views::View* row : container->children()) {
+    row->InvalidateLayout();
+  }
+  EXPECT_EQ(layout->target_calculations_for_testing(), before);
   Collapse(parent);
   EXPECT_LT(layout->target_calculations_for_testing() - before,
             tabs()->count() / 2);

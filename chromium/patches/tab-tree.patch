@@ -2807,42 +2807,73 @@ index 4a462e7afe9c38181f0cc560f7cc9eb160dc46d2..6256b869ca0ec9e9d6637172356633ea
                                             tab_drag_datum.attached_view)) {
        break;
 diff --git a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
-index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..025afa685fd45c37cdfd03702c2da35902e054fc 100644
+index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..09254531cf1ee3d751d139d30c0098f8a8e84304 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
-@@ -7,6 +7,7 @@
- #include <algorithm>
- #include <vector>
+@@ -112,6 +112,9 @@ bool TabCollectionAnimatingLayoutManager::OnViewRemoved(views::View* host,
  
-+#include "base/auto_reset.h"
- #include "base/check_deref.h"
- #include "base/containers/flat_map.h"
- #include "base/containers/flat_set.h"
-@@ -173,12 +174,22 @@ void TabCollectionAnimatingLayoutManager::OnLayoutChanged() {
+ gfx::Size TabCollectionAnimatingLayoutManager::GetPreferredSize(
+     const views::View* host) const {
++  if (animate_host_size_) {
++    EnsureTarget();
++  }
+   // While animating have preferred size reflect the actual computed content
+   // size of the current layout along the animation axis. Do so to ensure
+   // animations are not clipped when animating-out a view at the edge of the
+@@ -134,6 +137,9 @@ gfx::Size TabCollectionAnimatingLayoutManager::GetPreferredSize(
+ gfx::Size TabCollectionAnimatingLayoutManager::GetPreferredSize(
+     const views::View* host,
+     const views::SizeBounds& available_size) const {
++  if (animate_host_size_) {
++    EnsureTarget();
++  }
+   // While animating have preferred size reflect the actual computed content
+   // size of the current layout along the animation axis. Do so to ensure
+   // animations are not clipped when animating-out a view at the edge of the
+@@ -169,19 +175,38 @@ int TabCollectionAnimatingLayoutManager::GetPreferredHeightForWidth(
+ }
+ 
+ void TabCollectionAnimatingLayoutManager::OnLayoutChanged() {
++  // uw: Chromium works out the target here, once for each icon or title that
++  // changes in any row. It is worked out when next asked for instead, so many
++  // changes before a layout cost one.
++  target_stale_ = true;
++  LayoutManagerBase::OnLayoutChanged();
++}
++
++void TabCollectionAnimatingLayoutManager::EnsureTarget() const {
++  if (!target_stale_) {
++    return;
++  }
+   // If a new layout target was computed ensure we recalculate and update the
    // current layout to ensure layout metadata is available for preferred size
    // calculations. Running this once to compute metadata is more efficient than
    // having preferred size methods interpolating layout on each function call.
 -  if (RecalculateTarget()) {
-+  if (!deferring_target_ && RecalculateTarget()) {
-     UpdateCurrentLayout();
+-    UpdateCurrentLayout();
++  auto* self = const_cast<TabCollectionAnimatingLayoutManager*>(this);
++  if (self->RecalculateTarget()) {
++    self->UpdateCurrentLayout();
    }
-   LayoutManagerBase::OnLayoutChanged();
- }
- 
-+void TabCollectionAnimatingLayoutManager::InvalidateChildrenAndHost() {
-+  {
-+    base::AutoReset<bool> deferring(&deferring_target_, true);
-+    for (views::View* child : host_view()->children()) {
-+      child->InvalidateLayout();
-+    }
-+  }
-+  host_view()->InvalidateLayout();
+-  LayoutManagerBase::OnLayoutChanged();
 +}
 +
++void TabCollectionAnimatingLayoutManager::InvalidateChildrenAndHost() {
++  for (views::View* child : host_view()->children()) {
++    child->InvalidateLayout();
++  }
++  host_view()->InvalidateLayout();
+ }
+ 
  void TabCollectionAnimatingLayoutManager::AnimationProgressed(
      const gfx::Animation* animation) {
-   if (current_offset_ == animation->GetCurrentValue()) {
-@@ -190,6 +201,21 @@ void TabCollectionAnimatingLayoutManager::AnimationProgressed(
+-  if (current_offset_ == animation->GetCurrentValue()) {
++  // uw: with a change waiting, the layout to come moves the views.
++  if (target_stale_ || current_offset_ == animation->GetCurrentValue()) {
+     return;
+   }
+ 
+@@ -190,6 +215,20 @@ void TabCollectionAnimatingLayoutManager::AnimationProgressed(
    // animation when queried by the parent.
    UpdateCurrentLayout();
  
@@ -2852,11 +2883,10 @@ index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..025afa685fd45c37cdfd03702c2da359
 +  // waits for a layout, as one leaving for another container must not be
 +  // hidden on its way out.
 +  if (host_view() && current_layout_.host_size == host_view()->size() &&
-+      std::ranges::all_of(current_layout_.child_layouts,
-+                          [](const views::ChildLayout& child) {
-+                            return child.visible ==
-+                                   child.child_view->GetVisible();
-+                          })) {
++      std::ranges::all_of(
++          current_layout_.child_layouts, [](const views::ChildLayout& child) {
++            return child.visible == child.child_view->GetVisible();
++          })) {
 +    ApplyLayout(current_layout_);
 +    return;
 +  }
@@ -2864,15 +2894,24 @@ index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..025afa685fd45c37cdfd03702c2da359
    // Do not invalidate the target layout as the animation progresses, only the
    // animating layout manager requires invalidation.
    InvalidateHost(/*mark_layouts_changed=*/false);
-@@ -303,6 +329,7 @@ bool TabCollectionAnimatingLayoutManager::RecalculateTarget() {
+@@ -218,6 +257,7 @@ void TabCollectionAnimatingLayoutManager::SetSourceLayoutInfo(
+ views::ProposedLayout
+ TabCollectionAnimatingLayoutManager::CalculateProposedLayout(
+     const views::SizeBounds& size_bounds) const {
++  EnsureTarget();
+   // If we are animating, return the current interpolated state. Otherwise,
+   // return the target state.
+   return animation_.is_animating() ? current_layout_
+@@ -303,6 +343,8 @@ bool TabCollectionAnimatingLayoutManager::RecalculateTarget() {
    if (!host_view()) {
      return false;
    }
++  target_stale_ = false;
 +  ++target_calculations_;
  
    // Calculate the target layout with unbounded height for vertical or
    // horizontal-wrapping-vertically axes, or bounded by available parent width
-@@ -475,6 +502,18 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
+@@ -475,6 +517,18 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
          if (child_view->layer() && (child_view->layer()->opacity() != 1.0f)) {
            child_view->layer()->SetOpacity(1.0f);
          }
@@ -2970,24 +3009,53 @@ index a899f322a795f1da39c4676c59c2bc237610f9b9..6a8a26022fe05f86066ac72e84ff010e
                features::IsRoundedIconsEnabled()
                    ? kGridViewIcon
 diff --git a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
-index 25c02ddc5966a14d97706a7addf8efc6157de8f0..75d1c3481c8dc3f96d468ec2e087cbca3851ecdd 100644
+index 25c02ddc5966a14d97706a7addf8efc6157de8f0..db678e16f31f5d56892cb3c080b77b6ac2fb038d 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
-@@ -125,6 +125,13 @@ class TabCollectionAnimatingLayoutManager
+@@ -117,13 +117,25 @@ class TabCollectionAnimatingLayoutManager
+   void AnimateAndReparentView(std::unique_ptr<views::View> view_to_reparent,
+                               const gfx::Rect& previous_bounds_in_screen);
  
-   bool is_animating() const { return animation_.is_animating(); }
+-  const views::ProposedLayout& target_layout() const { return target_layout_; }
++  const views::ProposedLayout& target_layout() const {
++    EnsureTarget();
++    return target_layout_;
++  }
  
-+  // uw: invalidates each child view and then the host, and works out the
-+  // target layout once at the end, not once for each child.
+   // Returns the target preferred size that `host_view()` will occupy once
+   // current animations complete.
+   gfx::Size GetTargetPreferredSize() const;
+ 
+-  bool is_animating() const { return animation_.is_animating(); }
++  bool is_animating() const {
++    EnsureTarget();
++    return animation_.is_animating();
++  }
++
++  // uw: invalidates each child view and then the host.
 +  void InvalidateChildrenAndHost();
 +
 +  // uw: how many times the target layout was worked out.
 +  int target_calculations_for_testing() const { return target_calculations_; }
-+
+ 
   protected:
    // LayoutManagerBase:
-   views::ProposedLayout CalculateProposedLayout(
-@@ -182,8 +189,12 @@ class TabCollectionAnimatingLayoutManager
+@@ -144,10 +156,12 @@ class TabCollectionAnimatingLayoutManager
+ 
+   // Recalculates the target layout and starts/updates animation if necessary.
+   // Returns true if a new target layout was computed.
+-  // Note: This is called in `OnLayoutChanged()` to ensure preferred size
+-  // calculations immediately reflect the new target layout state.
+   bool RecalculateTarget();
+ 
++  // uw: recalculates the target layout if anything changed since it was last
++  // worked out, so what is read from it is up to date.
++  void EnsureTarget() const;
++
+   // Interpolates between `starting_layout_` and `target_layout_` based on
+   // current `animation_` value.
+   views::ProposedLayout InterpolateLayout(double value) const;
+@@ -182,8 +196,12 @@ class TabCollectionAnimatingLayoutManager
  
    // Precomputed maps for starting and target layouts for fast lookup. Updated
    // in `SetStartingLayout()` and `SetTargetLayout()`.
@@ -3001,13 +3069,13 @@ index 25c02ddc5966a14d97706a7addf8efc6157de8f0..75d1c3481c8dc3f96d468ec2e087cbca
    ChildViewLayoutMap start_view_layout_map_;
    ChildViewLayoutMap target_view_layout_map_;
  
-@@ -212,6 +223,10 @@ class TabCollectionAnimatingLayoutManager
+@@ -212,6 +230,10 @@ class TabCollectionAnimatingLayoutManager
    // to its target size. In such cases animating the host's preferred size
    // avoids clipping close / fade-out animations.
    const bool animate_host_size_ = false;
 +
-+  // uw: set while InvalidateChildrenAndHost() invalidates the children.
-+  bool deferring_target_ = false;
++  // uw: whether anything changed since the target layout was worked out.
++  bool target_stale_ = false;
 +  int target_calculations_ = 0;
  };
  
