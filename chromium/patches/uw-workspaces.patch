@@ -334,3 +334,31 @@ index 85b8f3eb6302b20fdff79970c96f56e4b0c20364..a9a130e23d342f4d1cb59afab371415e
      // Create submenu with existing windows
      add_to_existing_window_submenu_ = ExistingWindowSubMenuModel::Create(
          delegate(), tab_menu_model_delegate_, tab_strip_, index);
+diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
+index 4ec63da92794f1b160efaa96e73bc7fbbb7b9de7..32c0cb81d61bebb8f264b45f66cf0730f3714dd9 100644
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -12603,13 +12603,17 @@ void WebContentsImpl::HandleColorRelatedStateChanges() {
+     return;
+   }
+ 
++  // uw: preferences not worked out yet take the colors of the time when they
++  // are. Working them out here is slow, and a page that never loads, as in the
++  // tabs another window holds, never needs them.
+   if (const auto* const theme = ui::NativeTheme::GetInstanceForWeb();
+-      prefers_reduced_transparency_ != theme->prefers_reduced_transparency() ||
+-      inverted_colors_ != theme->inverted_colors() ||
+-      GetContentClient()
+-          ->browser()
+-          ->WebPreferencesNeedUpdateForColorRelatedStateChanges(
+-              *this, *GetPrimaryMainFrame()->GetSiteInstance())) {
++      web_preferences_ &&
++      (prefers_reduced_transparency_ != theme->prefers_reduced_transparency() ||
++       inverted_colors_ != theme->inverted_colors() ||
++       GetContentClient()
++           ->browser()
++           ->WebPreferencesNeedUpdateForColorRelatedStateChanges(
++               *this, *GetPrimaryMainFrame()->GetSiteInstance()))) {
+     NotifyPreferencesChanged();
+   }
+ 
