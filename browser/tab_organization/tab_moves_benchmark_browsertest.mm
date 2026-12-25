@@ -1,7 +1,6 @@
 // Copyright 2026 The uw Authors. All rights reserved.
 
 #import <AppKit/AppKit.h>
-#include <CoreFoundation/CoreFoundation.h>
 
 #include <algorithm>
 #include <string>
@@ -10,7 +9,6 @@
 #include "base/functional/bind.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
-#include "base/strings/stringprintf.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
@@ -40,6 +38,7 @@
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
+#include "uw/browser/tab_organization/main_thread_work.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/workspaces/workspace_list.h"
 #include "uw/browser/workspaces/workspace_window.h"
@@ -52,66 +51,6 @@ constexpr base::TimeDelta kBudget = base::Microseconds(8333);
 // The time between steps: long enough for a step's work to finish before
 // the next starts, so each step's work is measured on its own.
 constexpr base::TimeDelta kStepGap = base::Milliseconds(40);
-
-// How long the main thread works, as wall time less the time its run loop
-// waits for something to do. Waiting on another process, such as the window
-// server, counts as work, since nothing else runs meanwhile.
-class MainThreadWork {
- public:
-  MainThreadWork() {
-    observer_ = CFRunLoopObserverCreateWithHandler(
-        kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopAfterWaiting,
-        /*repeats=*/true, /*order=*/0,
-        ^(CFRunLoopObserverRef, CFRunLoopActivity activity) {
-          const base::TimeTicks now = base::TimeTicks::Now();
-          if (activity == kCFRunLoopBeforeWaiting) {
-            asleep_since_ = now;
-          } else if (!asleep_since_.is_null()) {
-            idle_ += now - asleep_since_;
-            asleep_since_ = base::TimeTicks();
-          }
-        });
-    CFRunLoopAddObserver(CFRunLoopGetMain(), observer_, kCFRunLoopCommonModes);
-    Lap();
-  }
-
-  ~MainThreadWork() {
-    CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer_,
-                            kCFRunLoopCommonModes);
-    CFRelease(observer_);
-  }
-
-  // The work since the last lap.
-  base::TimeDelta Lap() {
-    const base::TimeTicks now = base::TimeTicks::Now();
-    const base::TimeDelta work = (now - lap_start_) - idle_;
-    lap_start_ = now;
-    idle_ = base::TimeDelta();
-    return work;
-  }
-
- private:
-  CFRunLoopObserverRef observer_;
-  base::TimeTicks lap_start_;
-  base::TimeTicks asleep_since_;
-  base::TimeDelta idle_;
-};
-
-std::string Summary(const char* name, std::vector<base::TimeDelta> steps) {
-  std::ranges::sort(steps);
-  const auto at = [&](double share) {
-    return steps[std::min(steps.size() - 1,
-                          static_cast<size_t>(share * steps.size()))]
-        .InMillisecondsF();
-  };
-  const auto over = std::ranges::count_if(
-      steps, [](base::TimeDelta step) { return step > kBudget; });
-  return base::StringPrintf(
-      "%s: %zu steps, median %.2f ms, p90 %.2f ms, p95 %.2f ms, max %.2f "
-      "ms, %td over %.1f ms",
-      name, steps.size(), at(0.5), at(0.9), at(0.95),
-      steps.back().InMillisecondsF(), over, kBudget.InMillisecondsF());
-}
 
 // Drags tabs and holds a move key in a window set up like the owner's on
 // 2026-11-24, and measures the main thread's work for each step. Needs a real
@@ -366,14 +305,10 @@ IN_PROC_BROWSER_TEST_F(TabMovesBenchmarkBrowserTest,
     }
   }
 
-  LOG(WARNING) << Summary("drag", drag);
-  LOG(WARNING) << Summary("keys", keys);
-  const auto p95 = [](std::vector<base::TimeDelta> steps) {
-    std::ranges::sort(steps);
-    return steps[steps.size() * 95 / 100];
-  };
-  EXPECT_LE(p95(drag), kBudget) << Summary("drag", drag);
-  EXPECT_LE(p95(keys), kBudget) << Summary("keys", keys);
+  LOG(WARNING) << Summary("drag", drag, kBudget);
+  LOG(WARNING) << Summary("keys", keys, kBudget);
+  EXPECT_LE(P95(drag), kBudget);
+  EXPECT_LE(P95(keys), kBudget);
 }
 
 }  // namespace

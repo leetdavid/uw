@@ -1,0 +1,207 @@
+// Copyright 2026 The uw Authors. All rights reserved.
+
+#include <string>
+#include <vector>
+
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
+#include "base/logging.h"
+#include "base/run_loop.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/stringprintf.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/test/bind.h"
+#include "base/test/run_until.h"
+#include "base/time/time.h"
+#include "build/build_config.h"
+#include "chrome/app/chrome_command_ids.h"
+#include "chrome/browser/headless/test/headless_mode_browsertest.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/render_process_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/test/browser_test.h"
+#include "ui/base/base_window.h"
+#include "ui/base/idle/idle.h"
+#include "ui/base/idle/scoped_set_idle_state.h"
+#include "url/gurl.h"
+#include "uw/browser/tab_organization/main_thread_work.h"
+#include "uw/browser/tab_organization/tab_organization_controller.h"
+#include "uw/browser/ui/views/workspaces/workspace_swipe.h"
+#include "uw/browser/workspaces/workspace_list.h"
+#include "uw/browser/workspaces/workspace_window.h"
+
+namespace uw {
+namespace {
+
+// The limits in docs/plans/speed-and-native-feel.md, for 95% of actions.
+constexpr base::TimeDelta kTabLimit = base::Milliseconds(50);
+constexpr base::TimeDelta kWindowLimit = base::Milliseconds(100);
+
+// Switches and closes tabs and opens windows with 50 tabs in the workspace,
+// and measures the main thread. Its drags are TabMovesBenchmarkBrowserTest's.
+// Needs real windows: `pnpm run window-tests` on the Mac, and --headful-mode
+// on Windows.
+class SpeedBenchmarkBrowserTest : public headless::HeadlessModeBrowserTest {
+ protected:
+#if BUILDFLAG(IS_WIN)
+  // Browser tests on Windows draw nothing unless asked to.
+  SpeedBenchmarkBrowserTest() { EnablePixelOutput(); }
+#endif
+
+  void SetUpOnMainThread() override {
+    headless::HeadlessModeBrowserTest::SetUpOnMainThread();
+    // A process for each page is more than a VM holds, and changes nothing
+    // measured here.
+    content::RenderProcessHost::SetMaxRendererProcessCount(3);
+    SetUpTabs();
+  }
+
+  TabStripModel* tabs() { return browser()->tab_strip_model(); }
+
+  static void Wait(base::TimeDelta delay) {
+    base::RunLoop wait;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, wait.QuitClosure(), delay);
+    wait.Run();
+  }
+
+  // Runs `action` as a click or a key does, in a task of its own, then waits
+  // for `after`, while what it set off runs.
+  static void Act(base::OnceClosure action, base::TimeDelta after) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, std::move(action));
+    Wait(after);
+  }
+
+  // Adds `count` pages to `window`, whose colors alternate, so the toolbar
+  // takes another color with each switch.
+  static void AddPages(BrowserWindowInterface* window, int count) {
+    TabStripModel* tabs = window->GetTabStripModel();
+    const int total = tabs->count() + count;
+    for (int i = 0; i < count; ++i) {
+      chrome::AddTabAt(
+          window->GetBrowserForMigrationOnly(),
+          GURL(base::StringPrintf(
+              "data:text/html,<title>Page %d</title><body bgcolor=%s>", i,
+              i % 2 ? "navy" : "gold")),
+          -1, /*foreground=*/false);
+    }
+    ASSERT_EQ(tabs->count(), total);
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      for (int i = 0; i < tabs->count(); ++i) {
+        if (tabs->GetWebContentsAt(i)->IsLoading()) {
+          return false;
+        }
+      }
+      return true;
+    }));
+  }
+
+  void SelectTab(int index) {
+    tabs()->ActivateTabAt(index,
+                          TabStripUserGestureDetails(
+                              TabStripUserGestureDetails::GestureType::kMouse));
+  }
+
+  // Two workspaces: the one that shows with 50 tabs, 20 of them in two tasks,
+  // and one with 25. Another window has copies of the first one's tabs.
+  void SetUpTabs() {
+    Profile* profile = browser()->GetProfile();
+    const std::string reading = WorkspaceList::Get().Add(
+        "Reading", std::string(WorkspaceList::Get().UnusedIcon()),
+        profile->GetBaseName());
+    AddPages(browser(), 49);
+    TabOrganizationController* controller =
+        TabOrganizationController::From(browser());
+    for (int task = 0; task < 2; ++task) {
+      std::vector<PageId> pages;
+      for (int i = 0; i < 10; ++i) {
+        pages.push_back(
+            *controller->IdFor(tabs()->GetTabAtIndex(tabs()->count() - 1 - i)));
+      }
+      ASSERT_TRUE(controller->MoveToNewTask(
+          pages, u"Task " + base::NumberToString16(task)));
+      Wait(base::Milliseconds(100));
+    }
+    BrowserWindowInterface* partner = nullptr;
+    WorkspaceWindow::From(browser())->WithPartner(
+        reading, base::BindLambdaForTesting(
+                     [&](BrowserWindowInterface* found) { partner = found; }));
+    ASSERT_TRUE(base::test::RunUntil([&] { return !!partner; }));
+    AddPages(partner, 24);
+    Browser* second = CreateBrowser(profile);
+    ASSERT_TRUE(base::test::RunUntil(
+        [&] { return second->tab_strip_model()->count() >= tabs()->count(); }));
+    browser()->GetWindow()->Activate();
+    Wait(base::Seconds(1));
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(SpeedBenchmarkBrowserTest,
+                       MANUAL_SwitchingAndClosingATabKeepToTheLimit) {
+  constexpr base::TimeDelta kGap = base::Milliseconds(250);
+  constexpr int kTabs = 12;
+  constexpr int kFirst = 20;
+  // Each tab shows once first, as a tab is slower the first time.
+  for (int i = 0; i < kTabs; ++i) {
+    Act(base::BindLambdaForTesting([&] { SelectTab(kFirst + i); }), kGap);
+  }
+
+  MainThreadWork work;
+  std::vector<base::TimeDelta> switches;
+  for (int i = 0; i < 2 * kTabs; ++i) {
+    work.Lap();
+    Act(base::BindLambdaForTesting([&] { SelectTab(kFirst + i % kTabs); }),
+        kGap);
+    switches.push_back(work.longest());
+    EXPECT_EQ(tabs()->active_index(), kFirst + i % kTabs);
+  }
+  std::vector<base::TimeDelta> closes;
+  for (int i = 0; i < kTabs; ++i) {
+    const int count = tabs()->count();
+    work.Lap();
+    Act(base::BindLambdaForTesting(
+            [&] { chrome::ExecuteCommand(browser(), IDC_CLOSE_TAB); }),
+        kGap);
+    closes.push_back(work.longest());
+    EXPECT_EQ(tabs()->count(), count - 1);
+  }
+
+  LOG(WARNING) << Summary("switch", switches, kTabLimit);
+  LOG(WARNING) << Summary("close", closes, kTabLimit);
+  EXPECT_LE(P95(switches), kTabLimit);
+  EXPECT_LE(P95(closes), kTabLimit);
+}
+
+// What the main thread does in the 3 seconds after Cmd+N, while the user goes
+// on working. It has a limit to keep to once windows stop copying tabs.
+IN_PROC_BROWSER_TEST_F(SpeedBenchmarkBrowserTest,
+                       MANUAL_WhatOpeningAWindowTakes) {
+  ui::ScopedSetIdleState busy(ui::IDLE_STATE_ACTIVE);
+  WorkspaceSwipe::GetReadyInTestsForTesting(true);
+  std::vector<base::TimeDelta> total;
+  std::vector<base::TimeDelta> longest;
+  MainThreadWork work;
+  for (int i = 0; i < 4; ++i) {
+    work.Lap();
+    Act(base::BindLambdaForTesting(
+            [&] { chrome::ExecuteCommand(browser(), IDC_NEW_WINDOW); }),
+        base::Seconds(3));
+    longest.push_back(work.longest());
+    total.push_back(work.Lap());
+  }
+  WorkspaceSwipe::GetReadyInTestsForTesting(false);
+  LOG(WARNING) << Summary("new window, in all", total, kWindowLimit);
+  LOG(WARNING) << Summary("new window, longest", longest, kWindowLimit);
+}
+
+}  // namespace
+}  // namespace uw

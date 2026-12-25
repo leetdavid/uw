@@ -85,7 +85,10 @@ source_set("browser_tests") {
   sources = [
     "automatic_organizer_browsertest.cc",
     "key_card_browsertest.cc",
+    "main_thread_work.cc",
+    "main_thread_work.h",
     "shared_tabs_browsertest.cc",
+    "speed_benchmark_browsertest.cc",
     "tab_organization_controller_browsertest.cc",
     "top_buttons_browsertest.cc",
     "unloaded_tabs_browsertest.cc",
@@ -132,6 +135,8 @@ source_set("browser_tests") {
     "//ui/base:test_support",
     "//ui/base/dragdrop:types",
     "//ui/base/dragdrop/mojom",
+    "//ui/base/idle",
+    "//ui/base/idle:test_support",
     "//ui/compositor",
     "//ui/events:test_support",
     "//ui/gfx:animation_scale",
@@ -147,6 +152,7 @@ source_set("browser_tests") {
     "//uw/browser/ui/views/command_bar",
     "//uw/browser/ui/views/pins",
     "//uw/browser/ui/views/tab_organization",
+    "//uw/browser/ui/views/workspaces",
     "//uw/browser/workspaces",
     "//uw/components/ai_providers",
   ]
@@ -168,7 +174,6 @@ source_set("browser_tests") {
       "//components/keep_alive_registry",
       "//uw/browser/little_window:mark",
       "//uw/browser/ui/views/split_view",
-      "//uw/browser/ui/views/workspaces",
     ]
   }
   if (is_win) {
