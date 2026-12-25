@@ -17,7 +17,7 @@ uw should never feel slow, and its controls should respond and animate like a Ma
 | Work | Score | Main consideration |
 | --- | --- | --- |
 | Measure the slow moments | done | `SpeedBenchmarkBrowserTest.MANUAL_*` repeats them on both systems. Drags are measured on the Mac only. |
-| Optimized build | 6/10 | Previews are built with `is_official_build = false`, so without profile-guided or link-time optimization. The gain is not measured, and link-time optimization may need more than the Mac mini's 16 GB. |
+| Optimized build | 6/10 | [Timed](#the-optimized-build): it hardly changes the slow moments, so it is not part of this work. |
 | One tab list per workspace | 4/10 | Drawing another window's list works and was small. What is left: a list that outlives its windows, a selected tab for each window, and moving a page to the window that shows it. |
 | A spare window kept ready | 7/10 | Small once windows hold no copies, and not worth it before. |
 
@@ -106,8 +106,21 @@ Timed the same way, on the branch `spike-one-tab-list`, which is not for `main`.
 | A spare window whose sidebar already draws the shared list | 57 to 73 ms, 84 at worst | 20 ms |
 
 - Dropping copies cuts the main thread's work to about a third. What is left is mostly the window itself, which no change to tabs can remove.
-- Only a spare window keeps to 100 ms in this build. It would be one empty window for each open profile, not one for each workspace. Its memory is not measured.
+- Only a spare window keeps to 100 ms, in an ordinary build and an optimized one. It would be one empty window for each open profile, not one for each workspace. Its memory is not measured.
 - Building the sidebar again over another 50 tabs takes about 50 ms, so one window can switch workspaces within the limit by changing its list. The page it then shows adds about the 15 ms of a tab switch.
 - Chromium asks a window's sidebar about that window's selected tab, which a shared list may not have. One place crashed on it, the window's title. A list also has one selected tab, where each window needs its own.
 - The rows were drawn, not used: clicking, dragging, and closing in a shared list were not tried.
-- An optimized build is not timed yet.
+
+## The optimized build
+
+Timed on 2026-12-26 on the same PC, with Chromium's own profile for Windows (`chrome_pgo_phase = 2`) and the spike's code. Building it took 3 h 50 min on the workstation at 16 jobs.
+
+| Action | Ordinary build | Optimized |
+| --- | --- | --- |
+| Switch to a loaded tab | 15 ms | 15 ms |
+| Close a tab | 17 to 19 ms | 18 ms |
+| Open a window with copies, main thread in all | 590 to 650 ms | 555 to 605 ms |
+| Open a window with the shared list, first frame | 207 to 240 ms | 202 to 208 ms |
+| Show a spare window with the shared list, first frame | 57 to 73 ms | 58 to 59 ms |
+
+So it makes opening a window 2 to 11% faster and leaves tabs as they were. Sharing the list does far more. Link-time optimization and the speed of pages were not tried.
