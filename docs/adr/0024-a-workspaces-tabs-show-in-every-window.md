@@ -9,3 +9,5 @@ Considered options:
 - Arc's copy of each page in each window. Arc's own memo says the copies drift apart: a form, a video, or a call ends up in a different state in each window.
 
 Consequences: Chromium gives each window its own tab list, so each window holds a copy of each tab of its workspace, most of them placeholders. Extensions, Memory Saver, tab search, and open tabs synced to other devices see those copies unless uw hides them. Arc dropped synced tabs in June 2023 because users found them confusing, and brought them back in August 2023 because users missed them.
+
+On 2026-12-26 the owner agreed to one exception: the blank tab a new window opens with shows only in that window until it is used. Showing it in the others at once cost each of them an animation, for a tab that often goes unused.

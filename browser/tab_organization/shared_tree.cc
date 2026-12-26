@@ -277,6 +277,31 @@ void SharedTree::Propagate(TabOrganizationController* from) {
   forget_closed();
 }
 
+void SharedTree::PropagateAgain(TabOrganizationController* from) {
+  propagated_ = PageTree();
+  Propagate(from);
+}
+
+bool SharedTree::IsUnusedBlank(const PageId& id,
+                               const TabOrganizationController* except) const {
+  const auto unused = [this](const PageId& page,
+                             const TabOrganizationController* except) {
+    return std::ranges::any_of(windows_, [&](const auto& window) {
+      return window != except && window->unused_blank() == page;
+    });
+  };
+  if (!unused(id, except)) {
+    return false;
+  }
+  // One the user put in a task or nested a tab under is used, and one that is
+  // all the workspace has left shows in every window.
+  const Page* page = tree_.Find(id);
+  return page && page->task.empty() && tree_.BranchOf(id).size() < 2 &&
+         !std::ranges::all_of(
+             tree_.pages(),
+             [&](const Page& other) { return unused(other.id, nullptr); });
+}
+
 void SharedTree::Touch() {
   std::erase_if(pictures_,
                 [this](const auto& entry) { return !tree_.Find(entry.first); });

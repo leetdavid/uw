@@ -117,12 +117,18 @@ TabOrganizationController* ControllerOf(Browser* window) {
 }
 
 // Each regular tab of `window`, in order: its address, its task's title, or
-// "-" for the Scratchpad, with "folded" when the task is, and its depth.
+// "-" for the Scratchpad, with "folded" when the task is, and its depth. Leaves
+// out the window's unused blank tab, which no other window shows.
 std::vector<std::string> Layout(Browser* window) {
   TabStripModel* tabs = window->tab_strip_model();
   std::vector<std::string> rows;
   for (int i = tabs->IndexOfFirstNonPinnedTab(); i < tabs->count(); ++i) {
     tabs::TabInterface* tab = tabs->GetTabAtIndex(i);
+    if (ControllerOf(window)->unused_blank() &&
+        ControllerOf(window)->unused_blank() ==
+            ControllerOf(window)->IdFor(tab)) {
+      continue;
+    }
     std::string task = "-";
     if (const std::optional<tab_groups::TabGroupId> group = tab->GetGroup()) {
       const tab_groups::TabGroupVisualData* visuals =
@@ -977,6 +983,10 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
     return InStep(first, second) && TabAt(second, kMail) &&
            second->tab_strip_model()->IndexOfFirstNonPinnedTab() == 1;
   }));
+  // The second window's blank tab goes unused.
+  SelectByClick(second, TabAt(second, kMail));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !ControllerOf(second)->unused_blank(); }));
 
   // Closing the last tab closes the windows, so they close in one go.
   TabStripModel* tabs = first->tab_strip_model();
@@ -1343,26 +1353,95 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   Browser* fresh = nullptr;
   ASSERT_TRUE(base::test::RunUntil([&] {
     fresh = NewWindow(known);
-    return fresh && TabAt(fresh, kMail) && BlankTabs(first) == 1 &&
-           InStep(first, fresh);
+    return fresh && TabAt(fresh, kMail) && InStep(first, fresh);
   }));
+  EXPECT_EQ(BlankTabs(fresh), 1);
+  EXPECT_EQ(BlankTabs(first), 0);
   EXPECT_TRUE(base::test::RunUntil(
       [&] { return CommandBar::From(fresh)->IsShowing(); }));
 
   // Closed unused, the window takes its blank tab along.
   CloseBrowserSynchronously(fresh);
-  ASSERT_TRUE(base::test::RunUntil([&] { return BlankTabs(first) == 0; }));
+  EXPECT_EQ(ControllerOf(first)->tree().pages().size(), Layout(first).size());
 
   // So does picking another tab in it.
   known = GetAllBrowserWindowInterfaces();
   chrome::ExecuteCommand(first, IDC_NEW_WINDOW);
   ASSERT_TRUE(base::test::RunUntil([&] {
     fresh = NewWindow(known);
-    return fresh && TabAt(fresh, kMail) && BlankTabs(first) == 1;
+    return fresh && TabAt(fresh, kMail);
   }));
   SelectByClick(fresh, TabAt(fresh, kMail));
-  ASSERT_TRUE(base::test::RunUntil(
-      [&] { return BlankTabs(first) == 0 && BlankTabs(fresh) == 0; }));
+  ASSERT_TRUE(base::test::RunUntil([&] { return BlankTabs(fresh) == 0; }));
+  EXPECT_EQ(BlankTabs(first), 0);
+}
+
+// A new window's blank tab shows only there until it is used, whatever changes
+// in the other windows meanwhile.
+IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+                       ABlankTabShowsInOtherWindowsOnceUsed) {
+  Browser* first = browser();
+  Open(first, kMail);
+  const auto open_window = [&] {
+    const std::vector<BrowserWindowInterface*> known =
+        GetAllBrowserWindowInterfaces();
+    chrome::ExecuteCommand(first, IDC_NEW_WINDOW);
+    Browser* opened = NewWindow(known);
+    EXPECT_TRUE(base::test::RunUntil(
+        [&] { return TabAt(opened, kMail) && InStep(first, opened); }));
+    return opened;
+  };
+  Browser* second = open_window();
+  Browser* third = open_window();
+  EXPECT_EQ(BlankTabs(first), 0);
+  EXPECT_EQ(BlankTabs(second), 1);
+  EXPECT_EQ(BlankTabs(third), 1);
+
+  Open(first, kIssues);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return TabAt(second, kIssues) && InStep(first, second) &&
+           InStep(first, third);
+  }));
+  EXPECT_EQ(BlankTabs(first), 0);
+  EXPECT_EQ(BlankTabs(second), 1);
+  EXPECT_EQ(BlankTabs(third), 1);
+
+  // Opening a page in it uses it.
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(second, GURL(kNotes)));
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return TabAt(first, kNotes) && TabAt(third, kNotes) &&
+           InStep(first, second) && InStep(first, third);
+  })) << Layouts({first, second, third});
+  EXPECT_FALSE(ControllerOf(second)->unused_blank());
+
+  // So does putting it in a task.
+  ASSERT_TRUE(ControllerOf(third)->MoveToNewTask(
+      {*ControllerOf(third)->unused_blank()}, u"Fresh"));
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return BlankTabs(first) == 1 && BlankTabs(second) == 1;
+  })) << Layouts({first, second, third});
+}
+
+// Once a blank tab is all the workspace has left, every window shows it, so
+// closing a tab in one window closes no other window.
+IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+                       ClosingTheOtherTabsLeavesABlankTabInEachWindow) {
+  Browser* first = browser();
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(first, GURL(kMail)));
+  const std::vector<BrowserWindowInterface*> known =
+      GetAllBrowserWindowInterfaces();
+  chrome::ExecuteCommand(first, IDC_NEW_WINDOW);
+  Browser* second = NewWindow(known);
+  ASSERT_TRUE(base::test::RunUntil([&] { return TabAt(second, kMail); }));
+  EXPECT_EQ(BlankTabs(first), 0);
+
+  TabStripModel* tabs = second->tab_strip_model();
+  tabs->CloseWebContentsAt(tabs->GetIndexOfTab(TabAt(second, kMail)),
+                           TabCloseTypes::CLOSE_USER_GESTURE);
+  EXPECT_TRUE(base::test::RunUntil([&] { return BlankTabs(first) == 1; }));
+  EXPECT_FALSE(TabAt(first, kMail));
+  EXPECT_TRUE(IsOpen(first));
+  EXPECT_TRUE(IsOpen(second));
 }
 
 // Quitting closes the windows, so a new window's unused blank tab goes with
@@ -1378,7 +1457,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   chrome::ExecuteCommand(first, IDC_NEW_WINDOW);
   ASSERT_TRUE(base::test::RunUntil([&] {
     Browser* fresh = NewWindow(known);
-    return fresh && TabAt(fresh, kMail) && BlankTabs(first) == 1 &&
+    return fresh && TabAt(fresh, kMail) && BlankTabs(fresh) == 1 &&
            InStep(first, fresh);
   }));
   // Lets the session take the windows' data before the browser quits.
@@ -1419,16 +1498,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ANewWindowHasEveryTabAtOnce) {
     }
     return true;
   }));
-  // The rows of the pages opened here, leaving out the new window's blank
-  // tab.
-  const auto pages = [](Browser* window) {
-    std::vector<std::string> rows = Layout(window);
-    std::erase_if(rows, [](const std::string& row) {
-      return !row.starts_with("data:") && !row.starts_with("about:blank");
-    });
-    return rows;
-  };
-  const std::vector<std::string> before = pages(first);
+  const std::vector<std::string> before = Layout(first);
   const auto copies = [](Browser* window) {
     int copies = 0;
     for (int i = 0; i < window->tab_strip_model()->count(); ++i) {
@@ -1466,7 +1536,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ANewWindowHasEveryTabAtOnce) {
   // The first layout puts each row in its place, instead of sliding it in.
   EXPECT_THAT(heights, testing::ElementsAre(
                            RowOf(first, tabs->GetTabAtIndex(0))->height()));
-  EXPECT_EQ(pages(first), before);
+  EXPECT_EQ(Layout(first), before);
 
   ASSERT_TRUE(base::test::RunUntil([&] {
     return copies(fresh) == static_cast<int>(before.size()) &&

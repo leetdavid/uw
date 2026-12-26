@@ -98,6 +98,13 @@ class SharedTree : public base::RefCounted<SharedTree> {
   // unless a drag is under way: Chromium ends a drag when a tab strip gains
   // a tab. The window that drags brings them up to date when it ends.
   void Propagate(TabOrganizationController* from);
+  // Brings them up to date though the tree is the same, as when a blank tab
+  // they left out is used.
+  void PropagateAgain(TabOrganizationController* from);
+  // Whether page `id` is the blank tab another window than `except` opened
+  // with and the user has yet to use. Only its own window shows it.
+  bool IsUnusedBlank(const PageId& id,
+                     const TabOrganizationController* except) const;
   // Has every window save its tabs and redraw them.
   void Touch();
   // The look of `task` in the first window but `except` that shows it.

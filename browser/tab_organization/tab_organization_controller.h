@@ -161,6 +161,9 @@ class TabOrganizationController : public TabStripModelObserver,
   // else this window's tab for it.
   content::WebContents* PageContents(const PageId& id) const;
   BrowserWindowInterface* window() const { return window_; }
+  // The blank tab the window opened with beside its workspace's tabs, while
+  // it may be unused. No other window shows it.
+  const std::optional<PageId>& unused_blank() const { return unused_blank_; }
   // The windows that share this window's tree, the first to join first.
   // Only this one when it shares none.
   std::vector<BrowserWindowInterface*> Windows() const;
@@ -419,8 +422,8 @@ class TabOrganizationController : public TabStripModelObserver,
   // Fills in every copy the window still lacks at once, as before it takes
   // the pages of a window that closes.
   void FillNow();
-  // `strip` with the pages the window has yet to copy, while it fills in,
-  // each after the page it follows in the tree.
+  // `strip` with the pages the window has yet to copy, while it fills in, and
+  // the blank tabs it leaves out, each after the page it follows in the tree.
   std::vector<Page> WithPagesToCopy(std::vector<Page> strip);
   // Brings this window up to date with a tree another window changed.
   void Follow();
@@ -446,6 +449,8 @@ class TabOrganizationController : public TabStripModelObserver,
   // Closes the blank tab the window opened with, once the user leaves it
   // unused: picks another tab, or closes the window.
   void CloseUnusedBlank(bool closing);
+  // Keeps that tab like any other, which the other windows show too.
+  void KeepBlank();
   // After a drag ends, a window opened during it joins, and the other
   // windows follow.
   void SettleDrag();
@@ -549,9 +554,9 @@ class TabOrganizationController : public TabStripModelObserver,
   // The tree a task coming from another workspace left, which keeps its
   // pages nested as they were.
   std::optional<PageTree> arriving_;
-  // The blank tab the window opened with beside its workspace's tabs, while
-  // it may be unused.
   std::optional<PageId> unused_blank_;
+  // Other windows' unused blank tabs, which this window shows no tab for.
+  std::set<PageId> left_out_;
   std::map<tabs::TabHandle, PageId> ids_;
   // Set while the window fills in after it joined, with the pages it has had
   // a tab for since. A page in the tree it does not know is one still to

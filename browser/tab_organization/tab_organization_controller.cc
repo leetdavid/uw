@@ -371,6 +371,9 @@ std::optional<PageId> TabOrganizationController::LastShownPage() const {
         if (window != window_ && other && other->joined_ &&
             other->shared_ == shared_) {
           shown = other->IdFor(other->tabs_->GetActiveTab());
+          if (shown && shared_->IsUnusedBlank(*shown, this)) {
+            shown.reset();
+          }
         }
         return !shown;
       },
@@ -527,17 +530,27 @@ void TabOrganizationController::CloseUnusedBlank(bool closing) {
   }
   tabs::TabInterface* tab = TabFor(*unused_blank_);
   if (!tab || !IsBlank(*unused_blank_)) {
-    unused_blank_.reset();
+    KeepBlank();
     return;
   }
   // It is still the one shown, as after the user picked it again, or the
-  // window's last tab.
+  // window's last tab, which another window takes as this one closes.
   if ((!closing && tab == tabs_->GetActiveTab()) || tabs_->count() == 1) {
+    if (closing) {
+      KeepBlank();
+    }
     return;
   }
   unused_blank_.reset();
   tabs_->CloseWebContentsAt(tabs_->GetIndexOfTab(tab),
                             TabCloseTypes::CLOSE_NONE);
+}
+
+void TabOrganizationController::KeepBlank() {
+  unused_blank_.reset();
+  if (joined_) {
+    shared_->PropagateAgain(this);
+  }
 }
 
 bool TabOrganizationController::IsCommand(int command) {
@@ -2170,6 +2183,9 @@ void TabOrganizationController::OnTabGroupChanged(
 void TabOrganizationController::OnTabChangedAt(tabs::TabInterface* tab,
                                                TabChangeType) {
   const std::optional<PageId> id = IdFor(tab);
+  if (id && id == unused_blank_ && !IsBlank(*id)) {
+    KeepBlank();
+  }
   if (joined_ && !applying_ && id && !IsCopy(tab)) {
     shared_->ScheduleRefresh(*id);
   }
@@ -2499,16 +2515,19 @@ void TabOrganizationController::FillNow() {
 
 std::vector<Page> TabOrganizationController::WithPagesToCopy(
     std::vector<Page> strip) {
-  if (!filling_) {
+  if (!filling_ && left_out_.empty()) {
     return strip;
   }
   for (const Page& page : strip) {
-    known_.insert(page.id);
+    if (filling_) {
+      known_.insert(page.id);
+    }
+    left_out_.erase(page.id);
   }
   std::vector<Page> pages;
   auto next = strip.begin();
   for (const Page& page : shared_->tree().pages()) {
-    if (!known_.contains(page.id)) {
+    if (filling_ ? !known_.contains(page.id) : left_out_.contains(page.id)) {
       pages.push_back({page.id, page.task, PageId()});
       continue;
     }
@@ -2535,10 +2554,6 @@ void TabOrganizationController::ApplyCopies() {
       gone.push_back(tabs_->GetIndexOfTab(tab));
     }
   }
-  std::ranges::sort(gone, std::greater<>());
-  for (int index : gone) {
-    tabs_->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
-  }
   constexpr base::TimeDelta kFillSlice = base::Milliseconds(16);
   const base::TimeTicks start = base::TimeTicks::Now();
   if (const std::optional<PageId> first = std::exchange(fill_first_, {});
@@ -2547,8 +2562,14 @@ void TabOrganizationController::ApplyCopies() {
       AddCopy(*first, source);
     }
   }
+  left_out_.clear();
+  bool filled = true;
   for (const Page& page : shared_->tree().pages()) {
     if (TabFor(page.id)) {
+      continue;
+    }
+    if (shared_->IsUnusedBlank(page.id, this)) {
+      left_out_.insert(page.id);
       continue;
     }
     content::WebContents* source = shared_->PageOf(page.id, this);
@@ -2557,12 +2578,20 @@ void TabOrganizationController::ApplyCopies() {
     }
     if (filling_ && !fill_now_ && base::TimeTicks::Now() - start > kFillSlice) {
       ScheduleOwnApply();
-      return;
+      filled = false;
+      break;
     }
     AddCopy(page.id, source);
   }
-  filling_ = false;
-  known_.clear();
+  if (filled) {
+    filling_ = false;
+    known_.clear();
+  }
+  // Last, since closing a window's only tab closes the window.
+  std::ranges::sort(gone, std::greater<>());
+  for (int index : gone) {
+    tabs_->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
+  }
 }
 
 void TabOrganizationController::AddCopy(const PageId& id,
