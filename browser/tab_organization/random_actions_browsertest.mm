@@ -85,6 +85,7 @@
 #include "uw/browser/agent/chat_tab.h"
 #include "uw/browser/little_window/little_window_commands.h"
 #include "uw/browser/tab_organization/commands.h"
+#include "uw/browser/tab_organization/shared_tree.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/terminal/terminal_tab.h"
 #include "uw/browser/ui/views/command_bar/command_bar.h"
@@ -572,7 +573,8 @@ class RandomWalkBrowserTest : public headless::HeadlessModeBrowserTest {
 
   // What is wrong with the windows, or nothing when they are at rest: each
   // sidebar lists its tree's pages in the tree's order and tasks, and the
-  // windows on one workspace list the same tabs.
+  // windows on one workspace list the same tabs, but for the blank tab a window
+  // opened with, which only that window lists until it is used.
   std::string Trouble() {
     std::map<std::string, std::vector<std::string>> shown;
     int number = 0;
@@ -583,6 +585,12 @@ class RandomWalkBrowserTest : public headless::HeadlessModeBrowserTest {
       if (organizer->dragging()) {
         return "a window takes a tab as dragged, with no mouse button down";
       }
+      const WorkspaceWindow* workspace = WorkspaceWindow::From(window);
+      const auto blank = [&](const PageId& id,
+                             const TabOrganizationController* except) {
+        return workspace && SharedTree::For(workspace->workspace())
+                                ->IsUnusedBlank(id, except);
+      };
       TabStripModel* tabs = window->tab_strip_model();
       std::vector<PageId> strip;
       for (int i = 0; i < tabs->count(); ++i) {
@@ -593,6 +601,13 @@ class RandomWalkBrowserTest : public headless::HeadlessModeBrowserTest {
       }
       std::vector<PageId> tree;
       for (const Page& page : organizer->tree().pages()) {
+        if (blank(page.id, organizer)) {
+          if (organizer->TabFor(page.id)) {
+            return "another window's unused blank tab shows: " +
+                   page.id.value();
+          }
+          continue;
+        }
         tree.push_back(page.id);
         const tabs::TabInterface* tab = organizer->TabFor(page.id);
         if (!tab) {
@@ -612,11 +627,13 @@ class RandomWalkBrowserTest : public headless::HeadlessModeBrowserTest {
                base::NumberToString(number) + " below. The tree:" + order;
       }
       std::vector<std::string> layout = Layout(window);
+      std::erase_if(layout, [&](const std::string& row) {
+        return blank(PageId(row.substr(0, row.find(' '))), nullptr);
+      });
       for (std::string& row : layout) {
         base::ReplaceSubstringsAfterOffset(&row, 0, " copy", "");
         row = row.substr(0, row.find(" split "));
       }
-      const WorkspaceWindow* workspace = WorkspaceWindow::From(window);
       const auto [known, added] = shown.try_emplace(
           workspace ? workspace->workspace() : std::string(), layout);
       if (!added && known->second != layout) {
