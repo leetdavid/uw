@@ -1,6 +1,6 @@
 # Speed and native feel
 
-Status: being scoped with the owner since 2026-12-23. The quick fixes are written and timed on Windows, per T428 on the [board](roadmap.md#board); the Mac is next. The spike has [its results](#the-spikes-results). The redesign is not approved.
+Status: being scoped with the owner since 2026-12-23. The quick fixes are written and timed on Windows, per T428 on the [board](roadmap.md#board); the Mac is next. The spike has [its results](#the-spikes-results). The owner wants the redesign after 0.1.17, once it is shown that a window can open in 100 ms; its design is still open.
 
 uw should never feel slow, and its controls should respond and animate like a Mac app's. A new window should show its workspace's tabs without making a copy of each.
 
@@ -19,7 +19,8 @@ uw should never feel slow, and its controls should respond and animate like a Ma
 | Measure the slow moments | done | `SpeedBenchmarkBrowserTest.MANUAL_*` repeats them on both systems. Drags are measured on the Mac only. |
 | Optimized build | 6/10 | [Timed](#the-optimized-build): it hardly changes the slow moments, so it is not part of this work. |
 | One tab list per workspace | 4/10 | Drawing another window's list works and was small. What is left: a list that outlives its windows, a selected tab for each window, and moving a page to the window that shows it. |
-| A spare window kept ready | 7/10 | Small once windows hold no copies, and not worth it before. |
+| A spare window kept ready | 7/10 | Small once windows hold no copies, and not worth it before. The owner agreed to it on 2026-12-26. |
+| One window for all of a profile's workspaces | 5/10 | Changing the list is quick. What is left: the page each workspace last showed, the swipe between two sidebars, and the theme. |
 
 ## Measured on 2026-12-24
 
@@ -80,34 +81,43 @@ Order of work:
 3. The spike, 3/10: one tab list per workspace, and one window that switches between the workspaces of its profile by changing its sidebar's list, with no hidden windows. Another profile's workspace still needs its own window, since a Chromium window belongs to one profile for life. It would change [ADR 0009](../adr/0009-switching-workspace-swaps-the-window.md) as well as ADR 0024 and part of ADR 0002.
 4. The owner sees the spike's results before the redesign starts.
 
-## Timed on Windows on 2026-12-25
+## Agreed on 2026-12-26, fourth round
 
-The owner's Windows PC (Ryzen 7950X3D, RTX 4090), 50 tabs with 20 of them in two tasks, a second window on the same workspace, and an unoptimized build. Medians, with the 95th percentile in brackets where there is a limit to keep to.
+- The redesign comes after 0.1.17, but first a way to open a window in 100 ms or less has to be shown to work.
+- uw may keep one hidden, empty spare window for each open profile.
+- A new window's blank tab stays out of the workspace's other windows until it is used, in 0.1.17.
+
+## Timed on Windows
+
+The owner's Windows PC (Ryzen 7950X3D, RTX 4090), 50 tabs with 20 of them in two tasks, a second window on the same workspace, and an unoptimized build. Medians from 2026-12-25 and 2026-12-26, with the 95th percentile in brackets where there is a limit to keep to.
 
 | Action | Before | With the quick fixes | Limit |
 | --- | --- | --- | --- |
-| Switch to a loaded tab | 50 ms | 15 ms (17) | 50 ms |
-| Close a tab | 48 ms | 17 ms (22) | 50 ms |
-| Open a window, main thread in all | 850 ms | 590 ms | |
-| Open a window, first frame | not measured | 380 ms | 100 ms |
+| Switch to a loaded tab | 50 ms | 12 ms (13) | 50 ms |
+| Close a tab | 48 ms | 16 ms (18) | 50 ms |
+| Open a window, first frame | not measured | 244 ms (263) | 100 ms |
 
-So tabs keep to their limits and a new window does not. About 165 ms of the 590 is making 50 copies, and about 200 ms is the other window sliding the new window's blank tab into its own sidebar.
+So tabs keep to their limits and a new window does not. Its last two fixes, on 2026-12-26, took it from 332 to 244 ms: the blank tab that stays out of the other windows, and Google's AI Mode popup, whose hidden page every window loaded though uw has AI Mode off.
+
+The first frame is timed with the graphics card and without waiting for the screen, so it is uw's own part. The screen adds up to one refresh: 17 ms at 60 Hz, 8 ms at 120 Hz. The first timings, 380 ms with the quick fixes and 213 ms with the shared list, were too slow: Chromium's Windows browser tests draw without the graphics card unless given `--use-gpu-in-tests`, and that PC's screen was set to 30 Hz.
 
 ## The spike's results
 
-Timed the same way, on the branch `spike-one-tab-list`, which is not for `main`. A new window held only its own new tab page, and its sidebar drew the first window's list of 50 tabs, with every row, task, and indent.
+Timed the same way on 2026-12-26, on the branch `spike-one-tab-list`, which is not for `main`. A new window held only its own new tab page, and its sidebar drew the first window's list of 50 tabs, with every row, task, and indent.
 
-| Opening a window | First frame | Main thread in all |
-| --- | --- | --- |
-| With copies and the quick fixes | 380 ms | 590 ms |
-| Drawing the shared list | 213 ms | 206 ms |
-| An empty window, for comparison | 140 ms | 138 ms |
-| A spare window made ahead, sidebar built as it shows | 103 ms | 116 ms |
-| A spare window whose sidebar already draws the shared list | 57 to 73 ms, 84 at worst | 20 ms |
+| What the user does | First frame |
+| --- | --- |
+| Open a window with copies and the quick fixes | 244 ms (263) |
+| Open a window that draws the shared list | 133 ms (162) |
+| Show a spare window made ahead, its sidebar built as it shows | 67 ms (81) |
+| Show a spare window whose sidebar already draws the shared list | 27 ms (30) |
+| Switch a window to another workspace of 50 tabs in place, list and page | 65 ms (81) |
+| Open an empty window, for comparison | 85 ms |
 
-- Dropping copies cuts the main thread's work to about a third. What is left is mostly the window itself, which no change to tabs can remove.
-- Only a spare window keeps to 100 ms, in an ordinary build and an optimized one. It would be one empty window for each open profile, not one for each workspace. Its memory is not measured.
-- Building the sidebar again over another 50 tabs takes about 50 ms, so one window can switch workspaces within the limit by changing its list. The page it then shows adds about the 15 ms of a tab switch.
+- A spare window with the shared list opens in a quarter of the limit. Only a second Cmd+N within about a second of the first, before the next spare is ready, would take the 133 ms.
+- One window can switch workspaces within the limit by changing its list, so the hidden window for each workspace can go.
+- Making a spare holds up the main thread for 56 ms, then 10 ms for its tab, so it has to wait until the user pauses, as the hidden workspace windows do now.
+- The first spare takes about 90 MB, one page process among it, and each further one 24 to 44 MB. It would be one for each open profile.
 - Chromium asks a window's sidebar about that window's selected tab, which a shared list may not have. One place crashed on it, the window's title. A list also has one selected tab, where each window needs its own.
 - The rows were drawn, not used: clicking, dragging, and closing in a shared list were not tried.
 
@@ -120,7 +130,5 @@ Timed on 2026-12-26 on the same PC, with Chromium's own profile for Windows (`ch
 | Switch to a loaded tab | 15 ms | 15 ms |
 | Close a tab | 17 to 19 ms | 18 ms |
 | Open a window with copies, main thread in all | 590 to 650 ms | 555 to 605 ms |
-| Open a window with the shared list, first frame | 207 to 240 ms | 202 to 208 ms |
-| Show a spare window with the shared list, first frame | 57 to 73 ms | 58 to 59 ms |
 
-So it makes opening a window 2 to 11% faster and leaves tabs as they were. Sharing the list does far more. Link-time optimization and the speed of pages were not tried.
+It makes opening a window 2 to 11% faster and leaves tabs as they were. Its first frames were timed without the graphics card, so they are not compared here. Sharing the list does far more. Link-time optimization and the speed of pages were not tried.
