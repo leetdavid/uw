@@ -473,12 +473,12 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, WindowsOnAWorkspaceShowOneTree) {
   Open(first, kIssues);
   Browser* second = CreateBrowser(first->GetProfile());
   ASSERT_TRUE(base::test::RunUntil(
-      [&] { return Layout(second).size() == 4u && InStep(first, second); }));
+      [&] { return Layout(second).size() == 3u && InStep(first, second); }));
 
   // A tab opened in either window shows in the other.
   Open(second, kIssue);
   ASSERT_TRUE(base::test::RunUntil(
-      [&] { return Layout(first).size() == 5u && InStep(first, second); }));
+      [&] { return Layout(first).size() == 4u && InStep(first, second); }));
 
   // A task made in one window, renamed in the other, and folded in the first.
   const std::optional<PageId> mail =
@@ -1093,7 +1093,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
                              TabCloseTypes::CLOSE_USER_GESTURE);
     ASSERT_TRUE(base::test::RunUntil([&] { return InStep(first, second); }));
   }
-  ASSERT_EQ(second->tab_strip_model()->count(), 1);
+  ASSERT_EQ(Layout(second).size(), 1u);
 
   chrome::MoveTabsToExistingWindow(first, second, {tabs->GetIndexOfTab(mail)});
   EXPECT_TRUE(tabs->empty());

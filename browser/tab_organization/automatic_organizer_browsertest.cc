@@ -2852,14 +2852,14 @@ IN_PROC_BROWSER_TEST_F(AutomaticOrganizerBrowserTest,
 // each page's live page, and every window on it shows what it did.
 class SharedTabsOrganizerBrowserTest : public AutomaticOrganizerBrowserTest {
  protected:
-  // A second window on the workspace, once both windows show every tab.
+  // A second window on the workspace, once it shows every tab beside its own
+  // blank one.
   Browser* SecondWindow() {
-    const int count = tabs()->count() + 1;
+    const int count = tabs()->count();
     Browser* second = CreateBrowser(browser()->GetProfile());
-    EXPECT_TRUE(base::test::RunUntil([&] {
-      return tabs()->count() == count &&
-             second->tab_strip_model()->count() == count;
-    }));
+    EXPECT_TRUE(base::test::RunUntil(
+        [&] { return second->tab_strip_model()->count() == count + 1; }));
+    EXPECT_EQ(tabs()->count(), count);
     return second;
   }
 
