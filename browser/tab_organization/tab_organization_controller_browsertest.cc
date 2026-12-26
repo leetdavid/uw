@@ -1668,6 +1668,16 @@ IN_PROC_BROWSER_TEST_F(TabOrganizationControllerBrowserTest,
   views::View* container = ViewsOfClass("UnpinnedTabContainerView")[0];
   auto* layout = static_cast<TabCollectionAnimatingLayoutManager*>(
       container->GetLayoutManager());
+  // The new tabs change their rows as they load.
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    for (int i = 0; i < tabs()->count(); ++i) {
+      if (tabs()->GetWebContentsAt(i)->IsLoading()) {
+        return false;
+      }
+    }
+    return true;
+  }));
+  container->GetWidget()->LayoutRootViewIfNecessary();
   const int before = layout->target_calculations_for_testing();
   container->parent()->InvalidateLayout();
   container->GetWidget()->LayoutRootViewIfNecessary();
