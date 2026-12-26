@@ -16,6 +16,7 @@
 #include "chrome/browser/safe_browsing/safe_browsing_service.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/omnibox/omnibox_next_features.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/search_test_utils.h"
@@ -104,6 +105,7 @@ IN_PROC_BROWSER_TEST_F(GoogleRequestsBrowserTest,
   EXPECT_FALSE(
       base::FeatureList::IsEnabled(network_time::kNetworkTimeServiceQuerying));
   EXPECT_FALSE(base::FeatureList::IsEnabled(omnibox::kAimEnabled));
+  EXPECT_FALSE(omnibox::IsAimPopupFeatureEnabled());
   EXPECT_FALSE(base::FeatureList::IsEnabled(features::kPreconnectToSearch));
 }
 
