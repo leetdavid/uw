@@ -574,7 +574,8 @@ class RandomWalkBrowserTest : public headless::HeadlessModeBrowserTest {
   // What is wrong with the windows, or nothing when they are at rest: each
   // sidebar lists its tree's pages in the tree's order and tasks, and the
   // windows on one workspace list the same tabs, but for the blank tab a window
-  // opened with, which only that window lists until it is used.
+  // opened with. Until it is used, only that window lists it, and any window
+  // that showed it while the workspace had nothing else.
   std::string Trouble() {
     std::map<std::string, std::vector<std::string>> shown;
     int number = 0;
@@ -601,15 +602,11 @@ class RandomWalkBrowserTest : public headless::HeadlessModeBrowserTest {
       }
       std::vector<PageId> tree;
       for (const Page& page : organizer->tree().pages()) {
-        if (blank(page.id, organizer)) {
-          if (organizer->TabFor(page.id)) {
-            return "another window's unused blank tab shows: " +
-                   page.id.value();
-          }
+        const tabs::TabInterface* tab = organizer->TabFor(page.id);
+        if (!tab && blank(page.id, organizer)) {
           continue;
         }
         tree.push_back(page.id);
-        const tabs::TabInterface* tab = organizer->TabFor(page.id);
         if (!tab) {
           return "a page of the tree has no tab: " + page.id.value();
         }

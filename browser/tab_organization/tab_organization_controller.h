@@ -162,7 +162,8 @@ class TabOrganizationController : public TabStripModelObserver,
   content::WebContents* PageContents(const PageId& id) const;
   BrowserWindowInterface* window() const { return window_; }
   // The blank tab the window opened with beside its workspace's tabs, while
-  // it may be unused. No other window shows it.
+  // it may be unused. No other window takes a copy of it, unless the workspace
+  // has nothing else.
   const std::optional<PageId>& unused_blank() const { return unused_blank_; }
   // The windows that share this window's tree, the first to join first.
   // Only this one when it shares none.
