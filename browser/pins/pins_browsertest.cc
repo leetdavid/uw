@@ -964,6 +964,9 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] {
     return partner && partner->tab_strip_model()->IndexOfFirstNonPinnedTab();
   }));
+  // The session leaves out a window whose own tabs have yet to open a page.
+  EXPECT_TRUE(content::WaitForLoadStop(
+      partner->tab_strip_model()->GetActiveWebContents()));
   base::RunLoop().RunUntilIdle();
 }
 
