@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/metrics/chrome_feature_list_creator.cc b/chrome/browser/metrics/chrome_feature_list_creator.cc
-index 90e572fe4efe1baa00ca8218dbcb3a5d0ad36ddb..35ed6f4da303f16cda017a0e3e5bdbb956b59bd6 100644
+index 90e572fe4efe1baa00ca8218dbcb3a5d0ad36ddb..f367dfc084bd8ffef431264dc7581f237ef63c02 100644
 --- a/chrome/browser/metrics/chrome_feature_list_creator.cc
 +++ b/chrome/browser/metrics/chrome_feature_list_creator.cc
 @@ -20,8 +20,12 @@
@@ -15,18 +15,19 @@ index 90e572fe4efe1baa00ca8218dbcb3a5d0ad36ddb..35ed6f4da303f16cda017a0e3e5bdbb9
  #include "chrome/common/chrome_paths.h"
  #include "chrome/common/chrome_switches.h"
  #include "chrome/installer/util/initial_preferences.h"
-@@ -29,7 +33,10 @@
+@@ -29,7 +33,11 @@
  #include "components/network_time/network_time_tracker.h"
  #include "components/prefs/json_pref_store.h"
  #include "components/prefs/pref_registry_simple.h"
 +#include "components/autofill/core/common/autofill_debug_features.h"  // nogncheck
++#include "components/autofill/core/common/autofill_features.h"  // nogncheck
 +#include "components/omnibox/browser/aim_eligibility_service_features.h"  // nogncheck
  #include "components/privacy_sandbox/privacy_sandbox_features.h"
 +#include "components/tab_groups/features.h"  // nogncheck
  #include "components/variations/pref_names.h"
  #include "components/variations/service/variations_service.h"
  #include "components/variations/variations_crash_keys.h"
-@@ -39,7 +46,9 @@
+@@ -39,7 +47,9 @@
  #include "content/public/common/content_switches.h"
  #include "services/network/public/cpp/network_switches.h"
  #include "services/network/public/cpp/shared_url_loader_factory.h"
@@ -36,7 +37,7 @@ index 90e572fe4efe1baa00ca8218dbcb3a5d0ad36ddb..35ed6f4da303f16cda017a0e3e5bdbb9
  
  #if BUILDFLAG(IS_WIN)
  #include "chrome/installer/util/google_update_settings.h"
-@@ -238,11 +247,42 @@ void ChromeFeatureListCreator::SetUpFieldTrials() {
+@@ -238,11 +248,48 @@ void ChromeFeatureListCreator::SetUpFieldTrials() {
  
    variations::VariationsService* variations_service =
        metrics_services_manager_->GetVariationsService();
@@ -73,10 +74,16 @@ index 90e572fe4efe1baa00ca8218dbcb3a5d0ad36ddb..35ed6f4da303f16cda017a0e3e5bdbb9
 +    overrides.emplace_back(std::cref(*google),
 +                           base::FeatureList::OVERRIDE_DISABLE_FEATURE);
 +  }
-+  // uw: the address bar's AI Mode popup. uw has no AI Mode, but every new
-+  // window loaded the popup's page all the same.
-+  overrides.emplace_back(std::cref(omnibox::internal::kWebUIOmniboxAimPopup),
-+                         base::FeatureList::OVERRIDE_DISABLE_FEATURE);
++  // uw: Google features uw does not have, which slowed it down all the same.
++  // Every new tab asked macOS whether Touch ID works, for Google Wallet's
++  // private passes, and every new window loaded the address bar's AI Mode popup.
++  for (const base::Feature* missing :
++       std::initializer_list<const base::Feature*>{
++           &autofill::features::kAutofillAiWalletPrivatePasses,
++           &omnibox::internal::kWebUIOmniboxAimPopup}) {
++    overrides.emplace_back(std::cref(*missing),
++                           base::FeatureList::OVERRIDE_DISABLE_FEATURE);
++  }
 +  variations_service->SetUpFieldTrials(variation_ids, overrides,
 +                                       std::move(feature_list),
 +                                       browser_field_trials_.get());

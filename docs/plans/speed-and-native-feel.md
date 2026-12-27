@@ -1,6 +1,6 @@
 # Speed and native feel
 
-Status: being scoped with the owner since 2026-12-23. The quick fixes are written and timed on Windows, per T428 on the [board](roadmap.md#board); the Mac is next. The spike has [its results](#the-spikes-results). The owner wants the redesign after 0.1.17, once it is shown that a window can open in 100 ms; its design is still open.
+Status: being scoped with the owner since 2026-12-23. The quick fixes are written and timed on Windows, per T428 on the [board](roadmap.md#board). The Mac still has to be [timed at full speed](#timed-on-the-mac). The spike has [its results](#the-spikes-results). The owner wants the redesign after 0.1.17, once it is shown that a window can open in 100 ms; its design is still open.
 
 uw should never feel slow, and its controls should respond and animate like a Mac app's. A new window should show its workspace's tabs without making a copy of each.
 
@@ -100,6 +100,18 @@ The owner's Windows PC (Ryzen 7950X3D, RTX 4090), 50 tabs with 20 of them in two
 So tabs keep to their limits and a new window does not. Its last two fixes, on 2026-12-26, took it from 332 to 244 ms: the blank tab that stays out of the other windows, and Google's AI Mode popup, whose hidden page every window loaded though uw has AI Mode off.
 
 The first frame is timed with the graphics card and without waiting for the screen, so it is uw's own part. The screen adds up to one refresh: 17 ms at 60 Hz, 8 ms at 120 Hz. The first timings, 380 ms with the quick fixes and 213 ms with the shared list, were too slow: Chromium's Windows browser tests draw without the graphics card unless given `--use-gpu-in-tests`, and that PC's screen was set to 30 Hz.
+
+## Timed on the Mac
+
+Only on the Mac mini so far, on 2026-12-27, with 50 tabs and no screen. macOS was holding its M4 to about 0.85 GHz, a fifth of its speed, so these times say what a change does and not whether a limit is kept.
+
+| Action | With the quick fixes | And without the Touch ID check |
+| --- | --- | --- |
+| Open a window, main thread in all | 1.17 to 1.26 s | 0.63 to 0.64 s |
+| Switch to a loaded tab | 51 ms | 49 to 53 ms |
+| Close a tab | 66 to 91 ms | 65 to 78 ms |
+
+Every new tab, copies included, asked macOS whether Touch ID works. Chromium asks for Google Wallet's private passes, which uw does not have, so uw now turns that feature off. Chromium leaves it off in about 45 countries, Korea, Japan, and the UK among them, so uw was not slowed by it there.
 
 ## The spike's results
 

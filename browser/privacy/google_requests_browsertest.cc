@@ -22,6 +22,7 @@
 #include "chrome/test/base/search_test_utils.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/autofill/core/common/autofill_debug_features.h"
+#include "components/autofill/core/common/autofill_features.h"
 #include "components/download/public/common/download_item.h"
 #include "components/network_time/network_time_tracker.h"
 #include "components/omnibox/browser/aim_eligibility_service_features.h"
@@ -106,6 +107,8 @@ IN_PROC_BROWSER_TEST_F(GoogleRequestsBrowserTest,
       base::FeatureList::IsEnabled(network_time::kNetworkTimeServiceQuerying));
   EXPECT_FALSE(base::FeatureList::IsEnabled(omnibox::kAimEnabled));
   EXPECT_FALSE(omnibox::IsAimPopupFeatureEnabled());
+  EXPECT_FALSE(base::FeatureList::IsEnabled(
+      autofill::features::kAutofillAiWalletPrivatePasses));
   EXPECT_FALSE(base::FeatureList::IsEnabled(features::kPreconnectToSearch));
 }
 
