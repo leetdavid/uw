@@ -2816,7 +2816,7 @@ index 4a462e7afe9c38181f0cc560f7cc9eb160dc46d2..6256b869ca0ec9e9d6637172356633ea
                                             tab_drag_datum.attached_view)) {
        break;
 diff --git a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
-index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..9c9436c2db525a2c47f5a36d17abbc923f23f10f 100644
+index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..13eb5b9d37db80064d9906a22b88d69e5954ec7c 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
 @@ -18,6 +18,7 @@
@@ -2827,29 +2827,32 @@ index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..9c9436c2db525a2c47f5a36d17abbc92
  
  DEFINE_UI_CLASS_PROPERTY_TYPE(
      TabCollectionAnimatingLayoutManager::SourceLayoutInfo*)
-@@ -41,6 +42,12 @@ DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(
+@@ -41,6 +42,15 @@ DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(
      TabCollectionAnimatingLayoutManager::SourceLayoutInfo,
      kSourceLayoutInfo)
  
-+// uw: whether the changes being made go straight to their places, instead of
-+// sliding and fading there.
-+bool PutInPlace() {
-+  return uw::TabOrganizationController::IsFillingAWindow();
++// uw: whether the changes being made in `host` go straight to their places,
++// instead of sliding and fading there. No one sees a slide in a hidden window,
++// and its sidebar may be pictured before the slide ends.
++bool PutInPlace(const views::View* host) {
++  const views::Widget* widget = host ? host->GetWidget() : nullptr;
++  return uw::TabOrganizationController::IsFillingAWindow() ||
++         (widget && !widget->IsVisible());
 +}
 +
  }  // namespace
  
  bool TabCollectionAnimatingLayoutManager::Delegate::IsDragging() const {
-@@ -93,7 +100,7 @@ bool TabCollectionAnimatingLayoutManager::OnViewAdded(views::View* host,
+@@ -93,7 +103,7 @@ bool TabCollectionAnimatingLayoutManager::OnViewAdded(views::View* host,
                                                        views::View* view) {
    // Do not attempt to animate opacity for views reparented from another
    // collection.
 -  if (!view->GetProperty(kPreviousCollectionBounds) &&
-+  if (!PutInPlace() && !view->GetProperty(kPreviousCollectionBounds) &&
++  if (!PutInPlace(host) && !view->GetProperty(kPreviousCollectionBounds) &&
        !delegate_->IsViewDragging(*view) &&
        delegate_->ShouldAnimateOpacityForAddAndRemove(*view)) {
      // Added views should animate opacity from invisible to fully opaque.
-@@ -112,6 +119,9 @@ bool TabCollectionAnimatingLayoutManager::OnViewRemoved(views::View* host,
+@@ -112,6 +122,9 @@ bool TabCollectionAnimatingLayoutManager::OnViewRemoved(views::View* host,
  
  gfx::Size TabCollectionAnimatingLayoutManager::GetPreferredSize(
      const views::View* host) const {
@@ -2859,7 +2862,7 @@ index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..9c9436c2db525a2c47f5a36d17abbc92
    // While animating have preferred size reflect the actual computed content
    // size of the current layout along the animation axis. Do so to ensure
    // animations are not clipped when animating-out a view at the edge of the
-@@ -134,14 +144,16 @@ gfx::Size TabCollectionAnimatingLayoutManager::GetPreferredSize(
+@@ -134,14 +147,16 @@ gfx::Size TabCollectionAnimatingLayoutManager::GetPreferredSize(
  gfx::Size TabCollectionAnimatingLayoutManager::GetPreferredSize(
      const views::View* host,
      const views::SizeBounds& available_size) const {
@@ -2878,7 +2881,7 @@ index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..9c9436c2db525a2c47f5a36d17abbc92
    if (animate_host_size_ && animation_.is_animating() &&
        !delegate_->IsDragging()) {
      if (IsVerticalOrWrappingVertically()) {
-@@ -153,6 +165,32 @@ gfx::Size TabCollectionAnimatingLayoutManager::GetPreferredSize(
+@@ -153,6 +168,32 @@ gfx::Size TabCollectionAnimatingLayoutManager::GetPreferredSize(
    return target_preferred_size;
  }
  
@@ -2911,7 +2914,7 @@ index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..9c9436c2db525a2c47f5a36d17abbc92
  gfx::Size TabCollectionAnimatingLayoutManager::GetTargetPreferredSize() const {
    return target_layout_manager_->GetPreferredSize(host_view());
  }
-@@ -169,19 +207,45 @@ int TabCollectionAnimatingLayoutManager::GetPreferredHeightForWidth(
+@@ -169,19 +210,45 @@ int TabCollectionAnimatingLayoutManager::GetPreferredHeightForWidth(
  }
  
  void TabCollectionAnimatingLayoutManager::OnLayoutChanged() {
@@ -2921,7 +2924,7 @@ index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..9c9436c2db525a2c47f5a36d17abbc92
 +  target_stale_ = true;
 +  target_bounds_.reset();
 +  target_sizes_.clear();
-+  if (PutInPlace()) {
++  if (PutInPlace(host_view())) {
 +    in_place_ = true;
 +    // Ends a slide on its way.
 +    animation_.Reset(1.0);
@@ -2961,7 +2964,7 @@ index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..9c9436c2db525a2c47f5a36d17abbc92
      return;
    }
  
-@@ -190,6 +254,20 @@ void TabCollectionAnimatingLayoutManager::AnimationProgressed(
+@@ -190,6 +257,20 @@ void TabCollectionAnimatingLayoutManager::AnimationProgressed(
    // animation when queried by the parent.
    UpdateCurrentLayout();
  
@@ -2982,7 +2985,7 @@ index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..9c9436c2db525a2c47f5a36d17abbc92
    // Do not invalidate the target layout as the animation progresses, only the
    // animating layout manager requires invalidation.
    InvalidateHost(/*mark_layouts_changed=*/false);
-@@ -218,6 +296,7 @@ void TabCollectionAnimatingLayoutManager::SetSourceLayoutInfo(
+@@ -218,6 +299,7 @@ void TabCollectionAnimatingLayoutManager::SetSourceLayoutInfo(
  views::ProposedLayout
  TabCollectionAnimatingLayoutManager::CalculateProposedLayout(
      const views::SizeBounds& size_bounds) const {
@@ -2990,7 +2993,7 @@ index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..9c9436c2db525a2c47f5a36d17abbc92
    // If we are animating, return the current interpolated state. Otherwise,
    // return the target state.
    return animation_.is_animating() ? current_layout_
-@@ -230,6 +309,7 @@ void TabCollectionAnimatingLayoutManager::LayoutImpl() {
+@@ -230,6 +312,7 @@ void TabCollectionAnimatingLayoutManager::LayoutImpl() {
    // given it is called in `OnLayoutChange()`, however there is a tab-dragging
    // dependency on this behavior. Once this has been resolved remove this call.
    RecalculateTarget();
@@ -2998,7 +3001,7 @@ index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..9c9436c2db525a2c47f5a36d17abbc92
  
    if (animation_.is_animating()) {
      UpdateCurrentLayout();
-@@ -303,6 +383,7 @@ bool TabCollectionAnimatingLayoutManager::RecalculateTarget() {
+@@ -303,6 +386,7 @@ bool TabCollectionAnimatingLayoutManager::RecalculateTarget() {
    if (!host_view()) {
      return false;
    }
@@ -3006,7 +3009,7 @@ index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..9c9436c2db525a2c47f5a36d17abbc92
  
    // Calculate the target layout with unbounded height for vertical or
    // horizontal-wrapping-vertically axes, or bounded by available parent width
-@@ -328,6 +409,12 @@ bool TabCollectionAnimatingLayoutManager::RecalculateTarget() {
+@@ -328,6 +412,12 @@ bool TabCollectionAnimatingLayoutManager::RecalculateTarget() {
      size_bounds =
          views::SizeBounds(available_width, std::max(host_view()->height(), 0));
    }
@@ -3019,7 +3022,7 @@ index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..9c9436c2db525a2c47f5a36d17abbc92
    views::ProposedLayout new_target =
        target_layout_manager_->GetProposedLayout(size_bounds, PassKey());
  
-@@ -342,7 +429,8 @@ bool TabCollectionAnimatingLayoutManager::RecalculateTarget() {
+@@ -342,7 +432,8 @@ bool TabCollectionAnimatingLayoutManager::RecalculateTarget() {
        IsVerticalOrWrappingVertically()
            ? current_layout_.host_size.width() != new_target.host_size.width()
            : current_layout_.host_size.height() != new_target.host_size.height();
@@ -3029,16 +3032,17 @@ index 127ce74d8fdd1d7d6e313cdf2e96f1f27a094e0d..9c9436c2db525a2c47f5a36d17abbc92
      current_layout_ = new_target;
      SetStartingLayout(new_target);
      SetTargetLayout(new_target);
-@@ -426,7 +514,7 @@ void TabCollectionAnimatingLayoutManager::AnimateAndReparentView(
+@@ -426,7 +517,8 @@ void TabCollectionAnimatingLayoutManager::AnimateAndReparentView(
    // Ensure `kPreviousCollectionBounds` metadata is set before adding
    // `view_to_reparent` to ensure view-added lifecycle hooks have the necessary
    // information to determine whether the view was reparented or newly-added.
 -  if (!delegate_->IsViewDragging(*view_to_reparent) &&
-+  if (!PutInPlace() && !delegate_->IsViewDragging(*view_to_reparent) &&
++  if (!PutInPlace(host_view()) &&
++      !delegate_->IsViewDragging(*view_to_reparent) &&
        !previous_bounds_in_screen.IsEmpty()) {
      view_to_reparent->SetPaintToLayer();
      view_to_reparent->layer()->SetFillsBoundsOpaquely(false);
-@@ -475,6 +563,18 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
+@@ -475,6 +567,18 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
          if (child_view->layer() && (child_view->layer()->opacity() != 1.0f)) {
            child_view->layer()->SetOpacity(1.0f);
          }
