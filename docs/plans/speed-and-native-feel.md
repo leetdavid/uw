@@ -114,6 +114,8 @@ The Mac mini (M4, 16 GB) on 2026-12-28, with 50 tabs, an unoptimized build, and 
 
 As on Windows, tabs keep to their limits and a new window does not: one block alone is over the limit.
 
+Drags do not keep to their 8.3 ms. In the VM on the same day, `TabMovesBenchmarkBrowserTest` took 4 to 8 ms for a middling step and 13 to 33 ms at the 95th percentile, and one held key move in 20 took 160 to 320 ms. The quick fixes were not aimed at drags and leave them about as they were on `main`. T400 on the [board](roadmap.md#board) covers them.
+
 Every new tab, copies included, asked macOS whether Touch ID works. Chromium asks for Google Wallet's private passes, which uw does not have, so uw now turns that feature off. Opening a window then took about half as long, 0.63 s instead of 1.2 s, both timed on 2026-12-27 while macOS held the mini to a fifth of its speed. Chromium leaves the feature off in about 45 countries, Korea, Japan, and the UK among them, so uw was not slowed by it there.
 
 ## The spike's results
