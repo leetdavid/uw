@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 #include "base/apple/scoped_cftyperef.h"
 #include "base/files/file_path.h"
@@ -799,12 +800,11 @@ IN_PROC_BROWSER_TEST_F(CommandBarRowsBrowserTest, EscapeMovesNothing) {
 // Pictures of command, task, and move rows, to compare with the canvas.
 IN_PROC_BROWSER_TEST_F(CommandBarRowsBrowserTest, MANUAL_TheRows) {
   MakeATask();
-  tabs()->ActivateTabAt(0);
-  Press(ui::VKEY_T, NSEventModifierFlagCommand);
-  views::Widget* panel = views::Widget::GetTopLevelWidgetForNativeView(
-      bar()->page()->GetNativeView());
-  for (auto [text, name] : {std::pair{"move", "command-bar-commands"},
-                            std::pair{"plan", "command-bar-tasks"}}) {
+  // The first tab is in the task, which is a row only from outside it.
+  for (auto [tab, text, name] : {std::tuple{0, "move", "command-bar-commands"},
+                                 std::tuple{1, "plan", "command-bar-tasks"}}) {
+    tabs()->ActivateTabAt(tab);
+    Press(ui::VKEY_T, NSEventModifierFlagCommand);
     ASSERT_TRUE(Eventually(
         [&] {
           Type(text);
@@ -814,12 +814,13 @@ IN_PROC_BROWSER_TEST_F(CommandBarRowsBrowserTest, MANUAL_TheRows) {
         },
         base::Seconds(5)));
     Wait(base::Milliseconds(300));
-    SaveWidgetScreenshot(panel, name);
+    SaveWidgetScreenshot(views::Widget::GetTopLevelWidgetForNativeView(
+                             bar()->page()->GetNativeView()),
+                         name);
+    PressInField("Escape");
+    PressInField("Escape");
+    ASSERT_TRUE(Eventually([&] { return !bar()->IsShowing(); }));
   }
-  PressInField("Escape");
-  PressInField("Escape");
-  ASSERT_TRUE(Eventually([&] { return !bar()->IsShowing(); }));
-  tabs()->ActivateTabAt(1);
   chrome::ExecuteCommand(browser(), kMoveToTask);
   ASSERT_TRUE(Eventually([&] { return Chip() == "Move to task"; }));
   Wait(base::Milliseconds(300));

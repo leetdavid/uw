@@ -288,8 +288,9 @@ class InboxBrowserTest : public headless::HeadlessModeBrowserTest {
     return std::abs(page->GetContainerBounds().height() - content) <= 1;
   }
 
-  // The color of `window` at `point` in the Inbox button, averaged over the
-  // pixels around it, so the tint's grain evens out.
+  // The color of `window` at `point` in the Inbox button, averaged with the
+  // pixels above and below, so the tint's grain evens out. The ring is too thin
+  // on a screen that is not Retina to take in those beside it.
   SkColor ButtonColorAt(const SkBitmap& window, gfx::PointF point) {
     views::Widget* widget =
         BrowserView::GetBrowserViewForBrowser(browser())->GetWidget();
@@ -301,15 +302,13 @@ class InboxBrowserTest : public headless::HeadlessModeBrowserTest {
     const int x = std::lround((point.x() + offset.x()) * scale);
     const int y = std::lround((point.y() + offset.y()) * scale);
     int r = 0, g = 0, b = 0;
-    for (int dx = -1; dx <= 1; ++dx) {
-      for (int dy = -1; dy <= 1; ++dy) {
-        const SkColor pixel = window.getColor(x + dx, y + dy);
-        r += SkColorGetR(pixel);
-        g += SkColorGetG(pixel);
-        b += SkColorGetB(pixel);
-      }
+    for (int dy = -1; dy <= 1; ++dy) {
+      const SkColor pixel = window.getColor(x, y + dy);
+      r += SkColorGetR(pixel);
+      g += SkColorGetG(pixel);
+      b += SkColorGetB(pixel);
     }
-    return SkColorSetRGB(r / 9, g / 9, b / 9);
+    return SkColorSetRGB(r / 3, g / 3, b / 3);
   }
 
   ScopedMemoryKeychain keychain_;
