@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "base/functional/bind.h"
 #include "base/run_loop.h"
@@ -105,10 +106,13 @@ class PageClipboardBrowserTest : public headless::HeadlessModeBrowserTest {
     return result;
   }
 
-  static std::u16string ClipboardText() {
-    return ui::clipboard_test_util::ReadText(
-        ui::Clipboard::GetForCurrentThread(), ui::ClipboardBuffer::kCopyPaste,
-        /*data_dst=*/nullptr);
+  // The page hears that it copied before the text is on the clipboard.
+  static bool ClipboardGets(std::u16string_view text) {
+    return base::test::RunUntil([&] {
+      return ui::clipboard_test_util::ReadText(
+                 ui::Clipboard::GetForCurrentThread(),
+                 ui::ClipboardBuffer::kCopyPaste, /*data_dst=*/nullptr) == text;
+    });
   }
 
   // The middle of the button, on the screen. The page's pixels need not be
@@ -188,7 +192,7 @@ IN_PROC_BROWSER_TEST_F(PageClipboardBrowserTest, ACopyButtonCopies) {
   page->Focus();
   ASSERT_TRUE(content::ExecJs(page, "document.getElementById('copy').click()"));
   EXPECT_EQ(Result(page), "copied, focused true");
-  EXPECT_EQ(ClipboardText(), kWord);
+  EXPECT_TRUE(ClipboardGets(kWord));
 }
 
 // A real click on a site's copy button in a real window. Run in the
@@ -199,7 +203,7 @@ IN_PROC_BROWSER_TEST_F(PageClipboardBrowserTest,
   Settle(page);
   Click(ButtonOnScreen(page));
   EXPECT_EQ(Result(page), "copied, focused true");
-  EXPECT_EQ(ClipboardText(), kWord);
+  EXPECT_TRUE(ClipboardGets(kWord));
 }
 
 // After a click on the tab's row in the sidebar, which takes focus there.
@@ -210,7 +214,7 @@ IN_PROC_BROWSER_TEST_F(PageClipboardBrowserTest,
   Click(ActiveTabRowOnScreen());
   Click(ButtonOnScreen(page));
   EXPECT_EQ(Result(page), "copied, focused true");
-  EXPECT_EQ(ClipboardText(), kWord);
+  EXPECT_TRUE(ClipboardGets(kWord));
 }
 
 // After the address bar had focus.
@@ -221,7 +225,7 @@ IN_PROC_BROWSER_TEST_F(PageClipboardBrowserTest,
   chrome::FocusLocationBar(browser());
   Click(ButtonOnScreen(page));
   EXPECT_EQ(Result(page), "copied, focused true");
-  EXPECT_EQ(ClipboardText(), kWord);
+  EXPECT_TRUE(ClipboardGets(kWord));
 }
 
 }  // namespace
