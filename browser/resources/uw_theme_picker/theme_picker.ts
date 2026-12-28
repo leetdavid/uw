@@ -159,6 +159,10 @@ async function moveDot(dot: HTMLElement, index: number, point: FieldPoint) {
   points[index] = point;
   placeDot(dot, point);
   const {color} = await handler.colorAt(point);
+  // The dot can be dragged out while its color is on the way.
+  if (!dot.isConnected) {
+    return;
+  }
   theme.colors[index] = color;
   drawSuggestions();
   save();

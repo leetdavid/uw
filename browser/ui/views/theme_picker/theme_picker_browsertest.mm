@@ -241,6 +241,31 @@ IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest,
   EXPECT_EQ(mode(), ui::ColorProviderKey::ColorMode::kLight);
 }
 
+// The browser says what color a dot is over after each move, which can be after
+// the dot is let go.
+IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest,
+                       ADotDraggedOutStaysGoneWhenItsColorComesLate) {
+  content::WebContents* page = Open();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return content::EvalJs(page, "document.querySelectorAll('.dot').length")
+               .ExtractInt() == 2;
+  }));
+  ASSERT_TRUE(content::ExecJs(page, R"(
+    const dot = document.querySelectorAll('.dot')[1];
+    const below = document.getElementById('field')
+        .getBoundingClientRect().bottom + 80;
+    // Only a real pointer can be captured.
+    dot.setPointerCapture = () => {};
+    for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+      dot.dispatchEvent(new PointerEvent(type, {clientY: below}));
+    }
+  )"));
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return Saved().colors.size() == 1u; }));
+  Wait(base::Milliseconds(100));
+  EXPECT_EQ(Saved().colors.size(), 1u);
+}
+
 IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, TheFieldAddsUpToThreeDots) {
   content::WebContents* page = Open();
   ASSERT_TRUE(base::test::RunUntil([&] {
