@@ -245,6 +245,8 @@ Connectors::~Connectors() = default;
 void Connectors::SetUpForTesting(const base::FilePath& folder,
                                  const base::FilePath& shell) {
   Connectors& connectors = Get();
+  // Drops what is still being read for the last start.
+  connectors.weak_factory_.InvalidateWeakPtrs();
   connectors.live_.clear();
   connectors.list_.clear();
   connectors.eras_.clear();
