@@ -1326,6 +1326,8 @@ IN_PROC_BROWSER_TEST_F(UwProvidersBrowserTest,
       https.GetURL("/raw/"), g_browser_process->shared_url_loader_factory());
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), GURL("chrome://ai/connectors?add")));
+  // uw adds nothing while it still reads the saved connectors.
+  ASSERT_TRUE(base::test::RunUntil([] { return Connectors::Get().loaded(); }));
   EXPECT_EQ(8, Run("await until(() =>"
                    "    all('[data-entry^=\"recommended:\"]').length >= 8);"
                    "return all('[data-entry^=\"recommended:\"]').length;"));
@@ -1379,6 +1381,8 @@ IN_PROC_BROWSER_TEST_F(UwProvidersBrowserTest,
 IN_PROC_BROWSER_TEST_F(UwProvidersBrowserTest, AConnectorIsAddedByPaste) {
   ASSERT_TRUE(
       ui_test_utils::NavigateToURL(browser(), GURL("chrome://ai/connectors")));
+  // uw adds nothing while it still reads the saved connectors.
+  ASSERT_TRUE(base::test::RunUntil([] { return Connectors::Get().loaded(); }));
   const std::string json =
       base::StrCat({R"({"mcpServers": {"fake": {"command": ")", FakeServer(),
                     R"(", "env": {"FAKE_KEY": "s3cret"}}}})"});
