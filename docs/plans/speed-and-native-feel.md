@@ -1,6 +1,6 @@
 # Speed and native feel
 
-Status: being scoped with the owner since 2026-12-23. The quick fixes are written and timed on [Windows](#timed-on-windows) and the [Mac](#timed-on-the-mac), per T428 on the [board](roadmap.md#board). The spike has [its results](#the-spikes-results). The owner wants the redesign after 0.1.17, once it is shown that a window can open in 100 ms; its design is still open.
+Status: being scoped with the owner since 2026-12-23. The quick fixes are written and timed on [Windows](#timed-on-windows) and the [Mac](#timed-on-the-mac), per T428 on the [board](roadmap.md#board). The spike has [its results](#the-spikes-results). The owner agreed to the redesign on 2026-12-29, per [the fifth round](#agreed-on-2026-12-29-fifth-round) and T431. It starts by trying clicks, drags, and closes in a shared list.
 
 uw should never feel slow, and its controls should respond and animate like a Mac app's. A new window should show its workspace's tabs without making a copy of each.
 
@@ -86,6 +86,14 @@ Order of work:
 - The redesign comes after 0.1.17, but first a way to open a window in 100 ms or less has to be shown to work.
 - uw may keep one hidden, empty spare window for each open profile.
 - A new window's blank tab stays out of the workspace's other windows until it is used, in 0.1.17.
+
+## Agreed on 2026-12-29, fifth round
+
+- After 0.1.17, each workspace gets one tab list that all its windows share, each open profile keeps one spare window, and one window switches between its profile's workspaces.
+- Before that is built, clicking, dragging, and closing tabs in a shared list are tried on the spike's branch.
+- A second Cmd+N within about a second of the first may take about 133 ms, so one spare is enough.
+- Each window remembers the tab it last showed in each workspace. With none to remember, it shows the workspace's most recently used tab.
+- It is built in steps behind a switch that is off by default. It becomes the default after a week without problems, and the old code is then deleted.
 
 ## Timed on Windows
 
