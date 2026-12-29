@@ -1,6 +1,6 @@
 # Speed and native feel
 
-Status: being scoped with the owner since 2026-12-23. The quick fixes are written and timed on [Windows](#timed-on-windows) and the [Mac](#timed-on-the-mac), per T428 on the [board](roadmap.md#board). The spike has [its results](#the-spikes-results). The owner agreed to the redesign on 2026-12-29, per [the fifth round](#agreed-on-2026-12-29-fifth-round) and T431. It starts by trying clicks, drags, and closes in a shared list.
+Status: being scoped with the owner since 2026-12-23. The quick fixes are written and timed on [Windows](#timed-on-windows) and the [Mac](#timed-on-the-mac), per T428 on the [board](roadmap.md#board). The spike has [its results](#the-spikes-results). The owner agreed to the redesign on 2026-12-29, per [the fifth round](#agreed-on-2026-12-29-fifth-round) and T431. [The trial](#the-shared-list-trial) of clicks, drags, and closes in a shared list passed on Windows the same day; the Mac's is still to run. [The steps](#proposed-steps) wait for the owner's approval.
 
 uw should never feel slow, and its controls should respond and animate like a Mac app's. A new window should show its workspace's tabs without making a copy of each.
 
@@ -18,8 +18,8 @@ uw should never feel slow, and its controls should respond and animate like a Ma
 | --- | --- | --- |
 | Measure the slow moments | done | `SpeedBenchmarkBrowserTest.MANUAL_*` repeats them on both systems. Drags are measured on the Mac only. |
 | Optimized build | 6/10 | [Timed](#the-optimized-build): it hardly changes the slow moments, so it is not part of this work. |
-| One tab list per workspace | 4/10 | Drawing another window's list works and was small. What is left: a list that outlives its windows, a selected tab for each window, and moving a page to the window that shows it. |
-| A spare window kept ready | 7/10 | Small once windows hold no copies, and not worth it before. The owner agreed to it on 2026-12-26. |
+| One tab list per workspace | 5/10 | [The trial](#the-shared-list-trial) showed that windows can share the real list, each with its own selected tab. What is left: closing a window, workspaces no window shows, pins, restarts, and everything in Chromium that counts each window's tabs. |
+| A spare window kept ready | 7/10 | Small once windows hold no copies, and not worth it before. It has to draw the sidebar ahead of time, or it saves little. The owner agreed to it on 2026-12-26. |
 | One window for all of a profile's workspaces | 5/10 | Changing the list is quick. What is left: the page each workspace last showed, the swipe between two sidebars, and the theme. |
 
 ## Measured on 2026-12-24
@@ -145,6 +145,50 @@ Timed the same way on 2026-12-26, on the branch `spike-one-tab-list`, which is n
 - The first spare takes about 90 MB, one page process among it, and each further one 24 to 44 MB. It would be one for each open profile.
 - Chromium asks a window's sidebar about that window's selected tab, which a shared list may not have. One place crashed on it, the window's title. A list also has one selected tab, where each window needs its own.
 - The rows were drawn, not used: clicking, dragging, and closing in a shared list were not tried.
+
+## The shared-list trial
+
+Built on 2026-12-29 on the branch `spike-one-tab-list`, which is not for `main`. Unlike the spike, the windows on a workspace share Chromium's own list, so every row is the real tab and nothing is copied.
+
+How it works:
+
+- Each window keeps a `TabStripModel` with its own selected tab. The models of one workspace share the tabs and tasks inside.
+- A page belongs to the window that showed it last. Picking its tab in another window moves the page there, and the window it left keeps the row selected. In the trial that window shows an empty page. The real one shows "Open here", as today.
+- The trial changes about 500 lines of Chromium, nearly all of them in `TabStripModel`.
+
+What passed in the Windows VM, in the checks build and with a real pointer in two real windows on one list:
+
+- Clicks: each window keeps its own selected tab, and a page goes back and forth between them.
+- Closes: a tab closed in one window leaves both, also when the other window shows it.
+- Drags: up the sidebar, into a task, into the other window's sidebar, and out to the desktop. The window that opened there then joined the list again.
+- New tasks, moved tasks, and a window that changes to another workspace's list and back.
+- uw's own Windows tests: 670 ran and the same 53 failed as before the trial. They keep one list for each window, so they show that ordinary use still works, not that sharing does.
+
+Timed the same day in the VM, with 50 tabs and the ordinary build. The VM has no graphics card, so these are the main thread's longest blocks, not first frames. They compare the two designs; the limits are judged on the owner's PC, which was off, and on the Mac. Medians, with the 95th percentile in brackets.
+
+| Action | With copies | Shared list |
+| --- | --- | --- |
+| Switch to a loaded tab | 24 ms (28) | 25 ms (30) |
+| Take a page from the other window | not measured | 19 ms (28) |
+| Close a tab | 25 ms (37) | 36 ms (39) |
+| Switch workspace in place | not measured | 94 ms (107) |
+| Open a window | 199 ms (225) | 150 ms (169) |
+| Open a window, all work | 518 ms (550) | 315 ms (327) |
+| Show a spare that joins the list as it shows | | 120 ms (126) |
+| Show a spare that joined ahead | | 22 ms (24) |
+
+- A new window is instant only when a spare has already drawn the workspace's sidebar.
+- Building 50 rows is most of a workspace switch. It leaves little room under the limit, so it is the next thing to make faster.
+- Two places asked a tab's window for something the row's own window should answer, and both crashed until fixed: the row's name for screen readers, and the sidebar's watch on the page shown. About 75 of Chromium's classes watch a window's tabs, and more than a dozen of them watch every window's, so more of these will turn up. The checks build found both.
+
+### Proposed steps
+
+Not approved yet. Each lands on `main` behind the switch `UwOneTabList`, off by default, and turning the switch on or off loses no tab.
+
+1. Windows on a workspace share its list. This covers closing a window, pins, restarts, "Open here", and telling extensions and Chromium's tab counts about each tab once. A hidden window keeps the list of a workspace no window shows, as the last window on a workspace does today. A split view then shows in every window on its workspace, as agreed for T335. Done when uw's shared-tab tests pass with the switch on.
+2. One spare window for each open profile, with the current workspace's sidebar drawn, made again once the user pauses. Done when Cmd+N keeps to 100 ms.
+3. One window switches between its profile's workspaces by changing lists with the hidden window. The swipe still follows the fingers. A workspace on another profile still swaps the window. Done when a switch keeps to 100 ms.
+4. On by default after a week without problems. The code that keeps copies in step is then deleted.
 
 ## The optimized build
 
