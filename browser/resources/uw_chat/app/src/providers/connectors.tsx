@@ -552,18 +552,20 @@ export function ConnectorsSection({
       history.replaceState(null, "", location.pathname);
     }
   };
-  // Reads the list, and again each time a connector changes.
+  // Reads the list, and again each time a connector changes. It asks to hear of
+  // a change before it reads, so it misses none while the list is on its way.
   useEffect(() => {
     let live = true;
     (async () => {
       while (live) {
+        const change = providersHandler.waitForConnectorChange();
         const answer = await providersHandler.getConnectors();
         if (!live) {
           return;
         }
         setConnectors(answer.connectors);
         setEnvironmentProblem(answer.environmentProblem);
-        await providersHandler.waitForConnectorChange();
+        await change;
       }
     })();
     return () => {
