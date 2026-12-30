@@ -1,6 +1,6 @@
 # Speed and native feel
 
-Status: being scoped with the owner since 2026-12-23. The quick fixes are written and timed on [Windows](#timed-on-windows) and the [Mac](#timed-on-the-mac), per T428 on the [board](roadmap.md#board). The spike has [its results](#the-spikes-results). The owner agreed to the redesign on 2026-12-29, per [the fifth round](#agreed-on-2026-12-29-fifth-round) and T431. [The trial](#the-shared-list-trial) of clicks, drags, and closes in a shared list passed on Windows the same day; the Mac's is still to run. [The steps](#proposed-steps) wait for the owner's approval.
+Status: being scoped with the owner since 2026-12-23. The quick fixes are written and timed on [Windows](#timed-on-windows) and the [Mac](#timed-on-the-mac), per T428 on the [board](roadmap.md#board). The spike has [its results](#the-spikes-results). The owner agreed to the redesign on 2026-12-29, per [the fifth round](#agreed-on-2026-12-29-fifth-round) and T431. [The trial](#the-shared-list-trial) of clicks, drags, and closes in a shared list passed on Windows and the Mac by 2026-12-30. [The steps](#proposed-steps) wait for the owner's approval.
 
 uw should never feel slow, and its controls should respond and animate like a Mac app's. A new window should show its workspace's tabs without making a copy of each.
 
@@ -156,7 +156,7 @@ How it works:
 - A page belongs to the window that showed it last. Picking its tab in another window moves the page there, and the window it left keeps the row selected. In the trial that window shows an empty page. The real one shows "Open here", as today.
 - The trial changes about 500 lines of Chromium, nearly all of them in `TabStripModel`.
 
-What passed in the Windows VM, in the checks build and with a real pointer in two real windows on one list:
+What passed in the Windows VM on 2026-12-29 and in the Mac's on 2026-12-30, with a real pointer in two real windows on one list. Windows ran the checks build, the Mac the ordinary one.
 
 - Clicks: each window keeps its own selected tab, and a page goes back and forth between them.
 - Closes: a tab closed in one window leaves both, also when the other window shows it.
@@ -164,21 +164,22 @@ What passed in the Windows VM, in the checks build and with a real pointer in tw
 - New tasks, moved tasks, and a window that changes to another workspace's list and back.
 - uw's own Windows tests: 670 ran and the same 53 failed as before the trial. They keep one list for each window, so they show that ordinary use still works, not that sharing does.
 
-Timed the same day in the VM, with 50 tabs and the ordinary build. The VM has no graphics card, so these are the main thread's longest blocks, not first frames. They compare the two designs; the limits are judged on the owner's PC, which was off, and on the Mac. Medians, with the 95th percentile in brackets.
+Timed with 50 tabs and the ordinary build, in the Windows VM and on the Mac mini. The VM has no graphics card and the mini no screen, so these are the main thread's longest blocks, not first frames. Times on the owner's PC are still to come, since it was off. Medians, with the 95th percentile in brackets.
 
-| Action | With copies | Shared list |
-| --- | --- | --- |
-| Switch to a loaded tab | 24 ms (28) | 25 ms (30) |
-| Take a page from the other window | not measured | 19 ms (28) |
-| Close a tab | 25 ms (37) | 36 ms (39) |
-| Switch workspace in place | not measured | 94 ms (107) |
-| Open a window | 199 ms (225) | 150 ms (169) |
-| Open a window, all work | 518 ms (550) | 315 ms (327) |
-| Show a spare that joins the list as it shows | | 120 ms (126) |
-| Show a spare that joined ahead | | 22 ms (24) |
+| Action | Windows VM, copies | Windows VM, shared | Mac, copies | Mac, shared | Limit |
+| --- | --- | --- | --- | --- | --- |
+| Switch to a loaded tab | 24 ms (28) | 25 ms (30) | 31 ms (34) | 29 ms (31) | 50 ms |
+| Take a page from the other window | | 19 ms (28) | | 24 ms (36) | 50 ms |
+| Close a tab | 25 ms (37) | 36 ms (39) | 22 ms (42) | 31 ms (41) | 50 ms |
+| Switch workspace in place | | 94 ms (107) | | 46 ms (59) | 100 ms |
+| Open a window | 199 ms (225) | 150 ms (169) | 155 ms (159) | 137 ms (146) | 100 ms |
+| Open a window, all work | 518 ms (550) | 315 ms (327) | 226 ms (245) | 160 ms (167) | |
+| Show a spare that joins the list as it shows | | 120 ms (126) | | 104 ms (116) | 100 ms |
+| Show a spare that joined ahead | | 22 ms (24) | | 46 ms (52) | 100 ms |
 
-- A new window is instant only when a spare has already drawn the workspace's sidebar.
-- Building 50 rows is most of a workspace switch. It leaves little room under the limit, so it is the next thing to make faster.
+- A new window keeps to its limit only when a spare has already drawn the workspace's sidebar.
+- A workspace switch keeps to its limit on the Mac. The VM is slower than the owner's PC, where the spike's switch took 65 ms (81), so the PC's times decide whether it needs work on Windows.
+- Closing a tab takes about 10 ms longer with a shared list, and keeps to its limit.
 - Two places asked a tab's window for something the row's own window should answer, and both crashed until fixed: the row's name for screen readers, and the sidebar's watch on the page shown. About 75 of Chromium's classes watch a window's tabs, and more than a dozen of them watch every window's, so more of these will turn up. The checks build found both.
 
 ### Proposed steps
