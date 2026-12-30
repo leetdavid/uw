@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/run_loop.h"
 #include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -30,16 +32,17 @@
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_active_state_manager/browser_active_state_manager.h"
 #include "chrome/browser/ui/browser_commands.h"
-#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_tabrestore.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/tab_ui_helper.h"
-#include "chrome/browser/ui/tabs/tab_menu_model.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_menu_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/browser_widget.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
@@ -66,6 +69,7 @@
 #include "url/gurl.h"
 #include "uw/browser/pins/pin_store.h"
 #include "uw/browser/pins/pin_sync.h"
+#include "uw/browser/tab_organization/one_tab_list.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/tab_organization/window_screenshot.h"
 #include "uw/browser/ui/views/pins/home_url_card.h"
@@ -98,9 +102,13 @@ constexpr char kDraft[] =
     "Math.random();onbeforeunload=e=>{e.preventDefault();e.returnValue=''}"
     "</script>";
 
-class PinsBrowserTest : public headless::HeadlessModeBrowserTest {
+// Runs each test with one list of tabs for the windows on a workspace, and with
+// copies of each other's tabs.
+class PinsBrowserTest : public headless::HeadlessModeBrowserTest,
+                        public testing::WithParamInterface<bool> {
  protected:
   PinsBrowserTest() {
+    one_list_.InitWithFeatureState(kUwOneTabList, GetParam());
 #if !BUILDFLAG(IS_MAC)
     // Elsewhere browser tests draw nothing unless asked to, and the haze's
     // colors are read from the window's pixels.
@@ -157,9 +165,24 @@ class PinsBrowserTest : public headless::HeadlessModeBrowserTest {
     return window->tab_strip_model()->GetWebContentsAt(0);
   }
 
-  // Waits until the first pin of `window` is `page`.
+  // Whether `window` has the live page of its first pin.
+  static bool HasLivePin(Browser* window) {
+    return HasRenderer(PinPageOf(window)) &&
+           window->tab_strip_model()->HoldsPage(
+               window->tab_strip_model()->GetTabAtIndex(0));
+  }
+
+  // Waits until the first pin of `window` is `page`, and the window has it.
   static bool Holds(Browser* window, content::WebContents* page) {
-    return base::test::RunUntil([&] { return PinPageOf(window) == page; });
+    return base::test::RunUntil(
+        [&] { return PinPageOf(window) == page && HasLivePin(window); });
+  }
+
+  // Selects the tab at `index` in `window`, as a click on it does.
+  static void Select(Browser* window, int index) {
+    window->tab_strip_model()->ActivateTabAt(
+        index, TabStripUserGestureDetails(
+                   TabStripUserGestureDetails::GestureType::kMouse));
   }
 
   static bool HasRenderer(content::WebContents* page) {
@@ -200,16 +223,18 @@ class PinsBrowserTest : public headless::HeadlessModeBrowserTest {
         ui::EF_LEFT_MOUSE_BUTTON, ui::EF_LEFT_MOUSE_BUTTON));
   }
 
-  // How many windows have a pin page with a renderer.
+  // How many pin pages have a renderer.
   static int LiveCopies() {
-    int live = 0;
+    std::set<content::WebContents*> live;
     for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
       TabStripModel* tabs = window->GetTabStripModel();
       for (int i = 0; i < tabs->IndexOfFirstNonPinnedTab(); ++i) {
-        live += HasRenderer(tabs->GetWebContentsAt(i));
+        if (HasRenderer(tabs->GetWebContentsAt(i))) {
+          live.insert(tabs->GetWebContentsAt(i));
+        }
       }
     }
-    return live;
+    return static_cast<int>(live.size());
   }
 
   // Whether a restored page has started to load.
@@ -229,7 +254,7 @@ class PinsBrowserTest : public headless::HeadlessModeBrowserTest {
   // to `to`, and returns it.
   content::WebContents* MovePage(Browser* from, Browser* to) {
     content::WebContents* page = PinPageOf(from);
-    to->tab_strip_model()->ActivateTabAt(0);
+    Select(to, 0);
     EXPECT_TRUE(Holds(to, page));
     return page;
   }
@@ -298,7 +323,12 @@ class PinsBrowserTest : public headless::HeadlessModeBrowserTest {
       return GetAllBrowserWindowInterfaces().size() == 3u &&
              AllShow(GetAllBrowserWindowInterfaces(), {GURL(kMail)});
     }));
-    // Lets the session take the tabs' data before the browser quits.
+    // Lets the session take the tabs' data before the browser quits. A window
+    // comes back with the tabs that have loaded.
+    for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+      content::WaitForLoadStop(
+          window->GetTabStripModel()->GetActiveWebContents());
+    }
     base::RunLoop().RunUntilIdle();
   }
 
@@ -356,7 +386,8 @@ class PinsBrowserTest : public headless::HeadlessModeBrowserTest {
     for (int i = tabs->IndexOfFirstNonPinnedTab(); i < tabs->count(); ++i) {
       if (tabs->GetWebContentsAt(i)->GetLastCommittedURL() == url &&
           (!live ||
-           !TabOrganizationController::IsCopy(tabs->GetTabAtIndex(i)))) {
+           (tabs->HoldsPage(tabs->GetTabAtIndex(i)) &&
+            !TabOrganizationController::IsCopy(tabs->GetTabAtIndex(i))))) {
         return true;
       }
     }
@@ -366,9 +397,19 @@ class PinsBrowserTest : public headless::HeadlessModeBrowserTest {
   views::View* TileOf(const tabs::TabInterface* tab) {
     return FindTabView(BrowserView::GetBrowserViewForBrowser(browser()), tab);
   }
+
+ private:
+  base::test::ScopedFeatureList one_list_;
 };
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, APinShowsInEveryWindow) {
+INSTANTIATE_TEST_SUITE_P(,
+                         PinsBrowserTest,
+                         testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& mode) {
+                           return mode.param ? "OneList" : "Copies";
+                         });
+
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, APinShowsInEveryWindow) {
   Browser* second = CreateBrowser(browser()->GetProfile());
   Pin(browser(), GURL(kMail));
   Pin(browser(), GURL(kIssues));
@@ -381,7 +422,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, APinShowsInEveryWindow) {
 // A tab whose page has no address, as a copy of a tab that had not loaded,
 // pins with the new tab page as its home. An empty home made a window that
 // loaded the pin load nothing (T402).
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, APageWithNoAddressPinsAsABlankTab) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, APageWithNoAddressPinsAsABlankTab) {
   TabStripModel* tabs = browser()->tab_strip_model();
   tabs->InsertWebContentsAt(
       tabs->count(),
@@ -393,14 +434,14 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, APageWithNoAddressPinsAsABlankTab) {
   EXPECT_EQ(store()->pins()[0].home, GURL(chrome::kChromeUINewTabURL));
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ANewWindowGetsThePins) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, ANewWindowGetsThePins) {
   Pin(browser(), GURL(kMail));
   base::RunLoop().RunUntilIdle();
   Browser* second = CreateBrowser(browser()->GetProfile());
   EXPECT_TRUE(ShowsPins(second, {GURL(kMail)}));
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, UnpinningRemovesItEverywhere) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, UnpinningRemovesItEverywhere) {
   Browser* second = CreateBrowser(browser()->GetProfile());
   content::WebContents* page = Pin(browser(), GURL(kMail))->GetContents();
   ASSERT_TRUE(ShowsPins(second, {GURL(kMail)}));
@@ -424,7 +465,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, UnpinningRemovesItEverywhere) {
   EXPECT_TRUE(store()->pins().empty());
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, UnpinningTheLivePageKeepsItThere) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, UnpinningTheLivePageKeepsItThere) {
   Browser* second = CreateBrowser(browser()->GetProfile());
   content::WebContents* page = Pin(browser(), GURL(kMail))->GetContents();
   ASSERT_TRUE(ShowsPins(second, {GURL(kMail)}));
@@ -443,40 +484,36 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, UnpinningTheLivePageKeepsItThere) {
             TabStripModel::kNoTab);
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, SelectingAPinMovesItsLivePageThere) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, SelectingAPinMovesItsLivePageThere) {
   content::WebContents* page = Pin(browser(), GURL(kNotes))->GetContents();
   Browser* second = CreateBrowser(browser()->GetProfile());
   ASSERT_TRUE(ShowsPins(second, {GURL(kNotes)}));
-  // The other window has a placeholder with the page's history and no
-  // renderer.
-  content::WebContents* placeholder = PinPageOf(second);
-  EXPECT_NE(placeholder, page);
-  EXPECT_FALSE(HasRenderer(placeholder));
-  EXPECT_TRUE(
-      PinSync::IsPlaceholder(second->tab_strip_model()->GetTabAtIndex(0)));
+  // Without one list, the other window has a placeholder with the page's
+  // history and no renderer.
+  EXPECT_FALSE(HasLivePin(second));
+  EXPECT_EQ(PinSync::IsPlaceholder(second->tab_strip_model()->GetTabAtIndex(0)),
+            !GetParam());
   ASSERT_TRUE(content::ExecJs(page, kTypeIntoNotes));
   const std::string state = StateOf(page);
   const int ticks = TicksOf(page);
 
-  second->tab_strip_model()->ActivateTabAt(0);
+  Select(second, 0);
 
   ASSERT_TRUE(Holds(second, page));
   EXPECT_EQ(StateOf(page), state);
   EXPECT_GE(TicksOf(page), ticks);
-  content::WebContents* left = PinPageOf(browser());
-  EXPECT_NE(left, page);
-  EXPECT_FALSE(HasRenderer(left));
-  EXPECT_EQ(left->GetVisibleURL(), GURL(kNotes));
+  EXPECT_FALSE(HasLivePin(browser()));
+  EXPECT_EQ(PinPageOf(browser())->GetVisibleURL(), GURL(kNotes));
 
   // Selecting it in the first window brings it back.
-  browser()->tab_strip_model()->ActivateTabAt(1);
-  browser()->tab_strip_model()->ActivateTabAt(0);
+  Select(browser(), 1);
+  Select(browser(), 0);
   ASSERT_TRUE(Holds(browser(), page));
   EXPECT_EQ(StateOf(page), state);
-  EXPECT_FALSE(HasRenderer(PinPageOf(second)));
+  EXPECT_FALSE(HasLivePin(second));
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ThePageOutlivesTheWindowThatShowedIt) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, ThePageOutlivesTheWindowThatShowedIt) {
   Browser* second = CreateBrowser(browser()->GetProfile());
   content::WebContents* page = Pin(second, GURL(kNotes))->GetContents();
   ASSERT_TRUE(ShowsPins(browser(), {GURL(kNotes)}));
@@ -488,14 +525,13 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ThePageOutlivesTheWindowThatShowedIt) {
   CloseBrowserSynchronously(second);
 
   ASSERT_TRUE(alive);
-  EXPECT_FALSE(HasRenderer(PinPageOf(browser())));
   browser()->tab_strip_model()->ActivateTabAt(0);
   ASSERT_TRUE(Holds(browser(), page));
   EXPECT_EQ(StateOf(page), state);
   EXPECT_GE(TicksOf(page), ticks);
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ANewWindowAfterTheLastOneGetsThePage) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, ANewWindowAfterTheLastOneGetsThePage) {
   Profile* profile = browser()->GetProfile();
   content::WebContents* page = Pin(browser(), GURL(kNotes))->GetContents();
   ASSERT_TRUE(content::ExecJs(page, kTypeIntoNotes));
@@ -519,7 +555,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ANewWindowAfterTheLastOneGetsThePage) {
 // queue of restored tabs to load must not reach it outside every tab: uw
 // itself stops there on a check that tests skip, so here it would load in no
 // window.
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, APinThatHasNotLoadedOutlivesItsWindow) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, APinThatHasNotLoadedOutlivesItsWindow) {
   performance_manager::policies::SetMaxSimultaneousBackgroundTabLoadsForTesting(
       0);
   Browser* second = CreateBrowser(browser()->GetProfile());
@@ -543,7 +579,8 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, APinThatHasNotLoadedOutlivesItsWindow) {
            performance_manager::PageNode::LoadingState::kLoadedIdle;
   }));
   base::RunLoop().RunUntilIdle();
-  EXPECT_FALSE(restored && Started(restored.get()));
+  // With one list, it never leaves its tab, so the queue may load it.
+  EXPECT_FALSE(!GetParam() && restored && Started(restored.get()));
 
   browser()->tab_strip_model()->ActivateTabAt(0);
   ASSERT_TRUE(base::test::RunUntil([&] {
@@ -552,7 +589,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, APinThatHasNotLoadedOutlivesItsWindow) {
   EXPECT_EQ(LiveCopies(), 1);
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, MovingAPinMovesItEverywhere) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, MovingAPinMovesItEverywhere) {
   Browser* second = CreateBrowser(browser()->GetProfile());
   Pin(browser(), GURL(kMail));
   Pin(browser(), GURL(kIssues));
@@ -563,7 +600,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, MovingAPinMovesItEverywhere) {
   EXPECT_TRUE(ShowsPins(second, {GURL(kIssues), GURL(kMail)}));
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, AnotherProfileNeverGetsThem) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, AnotherProfileNeverGetsThem) {
   ProfileManager* manager = g_browser_process->profile_manager();
   Profile& other_profile = profiles::testing::CreateProfileSync(
       manager, manager->GenerateNextProfileDirectoryPath());
@@ -575,7 +612,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, AnotherProfileNeverGetsThem) {
   EXPECT_TRUE(PinStore::For(&other_profile)->pins().empty());
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, CmdWLeavesAPinOpen) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, CmdWLeavesAPinOpen) {
   tabs::TabInterface* pin = Pin(browser(), GURL(kMail));
   base::RunLoop().RunUntilIdle();
   TabStripModel* tabs = browser()->tab_strip_model();
@@ -589,7 +626,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, CmdWLeavesAPinOpen) {
   EXPECT_EQ(tabs->GetActiveTab(), pin);
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ResetToHomeLoadsTheHomeUrl) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, ResetToHomeLoadsTheHomeUrl) {
   tabs::TabInterface* pin = Pin(browser(), GURL(kIssues));
   base::RunLoop().RunUntilIdle();
   Navigate(pin, GURL(kIssue));
@@ -600,7 +637,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ResetToHomeLoadsTheHomeUrl) {
   EXPECT_EQ(pin->GetContents()->GetLastCommittedURL(), GURL(kIssues));
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ReplaceHomeKeepsThePage) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, ReplaceHomeKeepsThePage) {
   tabs::TabInterface* pin = Pin(browser(), GURL(kIssues));
   base::RunLoop().RunUntilIdle();
   Navigate(pin, GURL(kIssue));
@@ -611,7 +648,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ReplaceHomeKeepsThePage) {
   EXPECT_EQ(pin->GetContents()->GetLastCommittedURL(), GURL(kIssue));
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, EditHomeUrlSavesAndLoads) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, EditHomeUrlSavesAndLoads) {
   tabs::TabInterface* pin = Pin(browser(), GURL(kIssues));
   base::RunLoop().RunUntilIdle();
   views::Widget* widget = HomeUrlCard::Show(pin, TileOf(pin));
@@ -632,7 +669,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, EditHomeUrlSavesAndLoads) {
 // The window can change its theme after the home card closed and before the
 // card deletes itself, as when the new home page first paints. The change must
 // not reach the gone card.
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        AThemeChangeAfterTheHomeCardClosedIsSafe) {
   tabs::TabInterface* pin = Pin(browser(), GURL(kIssues));
   base::RunLoop().RunUntilIdle();
@@ -648,7 +685,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
   base::RunLoop().RunUntilIdle();
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, APinsMenuHasItsRowsAndNoCloseTab) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, APinsMenuHasItsRowsAndNoCloseTab) {
   tabs::TabInterface* pin = Pin(browser(), GURL(kMail));
   base::RunLoop().RunUntilIdle();
   TabStripModel* tabs = browser()->tab_strip_model();
@@ -667,7 +704,8 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, APinsMenuHasItsRowsAndNoCloseTab) {
   EXPECT_TRUE(CanExecutePinCommand(pin));
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ATileKeepsItsPinAndADoubleClickGoesHome) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
+                       ATileKeepsItsPinAndADoubleClickGoesHome) {
   tabs::TabInterface* pin = Pin(browser(), GURL(kIssues));
   base::RunLoop().RunUntilIdle();
   Navigate(pin, GURL(kIssue));
@@ -690,7 +728,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ATileKeepsItsPinAndADoubleClickGoesHome)
   EXPECT_EQ(pin->GetContents()->GetLastCommittedURL(), GURL(kIssues));
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, PRE_PinsComeBackOnceAfterARestart) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, PRE_PinsComeBackOnceAfterARestart) {
   SessionStartupPref::SetStartupPref(
       browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
   tabs::TabInterface* pin = Pin(browser(), GURL(kIssues));
@@ -699,7 +737,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, PRE_PinsComeBackOnceAfterARestart) {
   base::RunLoop().RunUntilIdle();
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, PinsComeBackOnceAfterARestart) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, PinsComeBackOnceAfterARestart) {
   // The restored pin keeps the page it was on, and no second copy loads its
   // home URL beside it.
   ASSERT_TRUE(ShowsPins(browser(), {GURL(kIssue)}));
@@ -712,7 +750,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, PinsComeBackOnceAfterARestart) {
 // A rebuild of the session file leaves out a window that has no tabs yet, as
 // one that is opening, until the next rebuild. The pins it gets meanwhile
 // still come back as the same pins.
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        PRE_PinsOfAWindowOpenedDuringARebuildComeBackOnce) {
   Profile* profile = browser()->GetProfile();
   SessionStartupPref::SetStartupPref(
@@ -729,7 +767,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
   base::RunLoop().RunUntilIdle();
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        PinsOfAWindowOpenedDuringARebuildComeBackOnce) {
   ASSERT_TRUE(base::test::RunUntil([&] {
     return GetAllBrowserWindowInterfaces().size() == 2u &&
@@ -742,30 +780,30 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
   EXPECT_TRUE(AllShow(GetAllBrowserWindowInterfaces(), {GURL(kMail)}));
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        PRE_UnpinningFromTheTabStripAfterARestartAddsNoCopies) {
   PinInThreeWindowsBeforeARestart();
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        UnpinningFromTheTabStripAfterARestartAddsNoCopies) {
   UnpinAfterARestart(
       [](TabStripModel* tabs) { tabs->SetTabPinned(0, /*pinned=*/false); });
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        PRE_UnpinningFromTheMenuAfterARestartAddsNoCopies) {
   PinInThreeWindowsBeforeARestart();
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        UnpinningFromTheMenuAfterARestartAddsNoCopies) {
   UnpinAfterARestart([](TabStripModel* tabs) {
     tabs->ExecuteContextMenuCommand(0, TabStripModel::CommandTogglePinned);
   });
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, TheWindowThePageLeftShowsItHazed) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, TheWindowThePageLeftShowsItHazed) {
   Profile* profile = browser()->GetProfile();
   content::WebContents* page = Pin(browser(), GURL(kNotes))->GetContents();
   ASSERT_TRUE(content::ExecJs(page, kTypeIntoNotes));
@@ -805,7 +843,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, TheWindowThePageLeftShowsItHazed) {
   EXPECT_EQ(StateOf(page), state);
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, FocusingTheWindowBringsThePage) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, FocusingTheWindowBringsThePage) {
   content::WebContents* page = Pin(browser(), GURL(kNotes))->GetContents();
   ASSERT_TRUE(content::ExecJs(page, kTypeIntoNotes));
   const std::string state = StateOf(page);
@@ -822,7 +860,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, FocusingTheWindowBringsThePage) {
   EXPECT_EQ(StateOf(page), state);
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        PRE_APlaceholderStaysUnloadedAfterARestart) {
   SessionStartupPref::SetStartupPref(
       browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
@@ -834,37 +872,30 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
   base::RunLoop().RunUntilIdle();
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        APlaceholderStaysUnloadedAfterARestart) {
   std::vector<BrowserWindowInterface*> windows;
   ASSERT_TRUE(base::test::RunUntil([&] {
     windows = GetAllBrowserWindowInterfaces();
     return windows.size() == 2u && AllShow(windows, {GURL(kMail)});
   }));
-  content::WebContents* live = nullptr;
-  // The tab, since its placeholder is remade when the live page changes.
-  tabs::TabInterface* placeholder = nullptr;
-  for (BrowserWindowInterface* window : windows) {
-    tabs::TabInterface* tab = window->GetTabStripModel()->GetTabAtIndex(0);
-    if (PinSync::IsPlaceholder(tab)) {
-      placeholder = tab;
-    } else {
-      live = tab->GetContents();
-    }
-  }
-  ASSERT_TRUE(live && placeholder);
-  EXPECT_TRUE(base::test::RunUntil([&] { return Started(live); }));
-  // The selected placeholder of a shown window never loads a second copy.
+  // Only one window loads its page.
+  EXPECT_TRUE(base::test::RunUntil([&] { return LiveCopies() == 1; }));
   base::RunLoop().RunUntilIdle();
-  EXPECT_TRUE(placeholder->IsActivated());
-  EXPECT_TRUE(PinSync::IsPlaceholder(placeholder));
-  EXPECT_FALSE(Started(placeholder->GetContents()));
-  EXPECT_FALSE(HasRenderer(placeholder->GetContents()));
+  int holding = 0;
+  for (BrowserWindowInterface* window : windows) {
+    holding += HasLivePin(window->GetBrowserForMigrationOnly());
+  }
+  EXPECT_EQ(holding, 1);
+  EXPECT_EQ(LiveCopies(), 1);
   ASSERT_EQ(store()->pins().size(), 1u);
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        PRE_APinNoWindowHoldsLoadsWhenSelected) {
+  if (GetParam()) {
+    GTEST_SKIP() << "With one list, its page never leaves the list.";
+  }
   SessionStartupPref::SetStartupPref(
       browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
   Pin(browser(), GURL(kMail));
@@ -881,7 +912,10 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
 
 // After a restart, a pin whose live page no window held loads when it is
 // selected, and the hazed view goes.
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, APinNoWindowHoldsLoadsWhenSelected) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, APinNoWindowHoldsLoadsWhenSelected) {
+  if (GetParam()) {
+    GTEST_SKIP() << "With one list, its page never leaves the list.";
+  }
   TabStripModel* tabs = browser()->tab_strip_model();
   ASSERT_TRUE(base::test::RunUntil([&] {
     return tabs->IndexOfFirstNonPinnedTab() == 1 &&
@@ -899,7 +933,10 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, APinNoWindowHoldsLoadsWhenSelected) {
   EXPECT_EQ(LiveCopies(), 1);
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, PRE_ANewWindowLoadsNoPinAfterARestart) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, PRE_ANewWindowLoadsNoPinAfterARestart) {
+  if (GetParam()) {
+    GTEST_SKIP() << "With one list, its page never leaves the list.";
+  }
   SessionStartupPref::SetStartupPref(
       browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
   ASSERT_TRUE(embedded_test_server()->Start());
@@ -920,7 +957,10 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, PRE_ANewWindowLoadsNoPinAfterARestart) {
 
 // After a restart in which no window held a pin's live page, a new window
 // gets a placeholder with the saved icon, not a page loading its home URL.
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ANewWindowLoadsNoPinAfterARestart) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, ANewWindowLoadsNoPinAfterARestart) {
+  if (GetParam()) {
+    GTEST_SKIP() << "With one list, its page never leaves the list.";
+  }
   TabStripModel* tabs = browser()->tab_strip_model();
   ASSERT_TRUE(base::test::RunUntil([&] {
     return tabs->IndexOfFirstNonPinnedTab() == 1 &&
@@ -939,7 +979,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ANewWindowLoadsNoPinAfterARestart) {
   EXPECT_EQ(LiveCopies(), 0);
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        PRE_IconsShowBeforeAHiddenWorkspaceLoads) {
   Profile* profile = browser()->GetProfile();
   SessionStartupPref::SetStartupPref(
@@ -970,7 +1010,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
   base::RunLoop().RunUntilIdle();
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, IconsShowBeforeAHiddenWorkspaceLoads) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, IconsShowBeforeAHiddenWorkspaceLoads) {
   BrowserWindowInterface* hidden = nullptr;
   BrowserWindowInterface* shown = nullptr;
   ASSERT_TRUE(base::test::RunUntil([&] {
@@ -995,7 +1035,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, IconsShowBeforeAHiddenWorkspaceLoads) {
   EXPECT_FALSE(Started(live));
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ThePageFollowsAWorkspaceSwitch) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, ThePageFollowsAWorkspaceSwitch) {
   Profile* profile = browser()->GetProfile();
   WorkspaceList& list = WorkspaceList::Get();
   const std::string personal = list.workspaces()[0].id;
@@ -1023,7 +1063,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ThePageFollowsAWorkspaceSwitch) {
   EXPECT_EQ(LiveCopies(), 1);
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ReloadInAPlaceholderBringsThePage) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, ReloadInAPlaceholderBringsThePage) {
   content::WebContents* page = Pin(browser(), GURL(kNotes))->GetContents();
   Browser* second = CreateBrowser(browser()->GetProfile());
   ASSERT_TRUE(ShowsPins(second, {GURL(kNotes)}));
@@ -1039,7 +1079,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, ReloadInAPlaceholderBringsThePage) {
   EXPECT_EQ(LiveCopies(), 1);
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, BackInAPlaceholderGoesBackInThePage) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, BackInAPlaceholderGoesBackInThePage) {
   content::WebContents* page = Pin(browser(), GURL(kNotes))->GetContents();
   ASSERT_TRUE(content::NavigateToURL(page, GURL(kMoreNotes)));
   Browser* second = CreateBrowser(browser()->GetProfile());
@@ -1054,7 +1094,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, BackInAPlaceholderGoesBackInThePage) {
   EXPECT_EQ(LiveCopies(), 1);
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, PlaceholdersFollowThePagesHistory) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, PlaceholdersFollowThePagesHistory) {
   content::WebContents* page = Pin(browser(), GURL(kNotes))->GetContents();
   Browser* second = CreateBrowser(browser()->GetProfile());
   ASSERT_TRUE(ShowsPins(second, {GURL(kNotes)}));
@@ -1065,12 +1105,12 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, PlaceholdersFollowThePagesHistory) {
   EXPECT_TRUE(base::test::RunUntil(
       [&] { return PinPageOf(second)->GetTitle() == u"More notes"; }));
   EXPECT_EQ(PinPageOf(second)->GetController().GetEntryCount(), 2);
-  EXPECT_FALSE(HasRenderer(PinPageOf(second)));
+  EXPECT_FALSE(HasLivePin(second));
 }
 
 // A placeholder never loads, so its tile learns the page's new title and icon
 // only when uw swaps in the newer placeholder.
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, APlaceholdersTileFollowsItsPage) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, APlaceholdersTileFollowsItsPage) {
   ASSERT_TRUE(embedded_test_server()->Start());
   content::WebContents* page = Pin(browser(), GURL(kNotes))->GetContents();
   Browser* second = CreateBrowser(browser()->GetProfile());
@@ -1091,7 +1131,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, APlaceholdersTileFollowsItsPage) {
   }));
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        UnpinningWhenNoWindowHoldsThePageOpensItHere) {
   Browser* second = CreateBrowser(browser()->GetProfile());
   content::WebContents* page = Pin(second, GURL(kNotes))->GetContents();
@@ -1111,7 +1151,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
   EXPECT_TRUE(store()->pins().empty());
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        APageThatAsksBeforeLeavingLetsItsWindowClose) {
   Browser* second = CreateBrowser(browser()->GetProfile());
   content::WebContents* page = Pin(second, GURL(kDraft))->GetContents();
@@ -1129,7 +1169,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
   EXPECT_TRUE(content::ExecJs(page, "onbeforeunload = null"));
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, TwoQuickSelectionsLeaveOneLivePage) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, TwoQuickSelectionsLeaveOneLivePage) {
   content::WebContents* page = Pin(browser(), GURL(kNotes))->GetContents();
   ASSERT_TRUE(content::ExecJs(page, kTypeIntoNotes));
   const std::string state = StateOf(page);
@@ -1138,8 +1178,8 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, TwoQuickSelectionsLeaveOneLivePage) {
   ASSERT_TRUE(ShowsPins(second, {GURL(kNotes)}));
   ASSERT_TRUE(ShowsPins(third, {GURL(kNotes)}));
 
-  second->tab_strip_model()->ActivateTabAt(0);
-  third->tab_strip_model()->ActivateTabAt(0);
+  Select(second, 0);
+  Select(third, 0);
 
   ASSERT_TRUE(Holds(third, page));
   base::RunLoop().RunUntilIdle();
@@ -1148,8 +1188,11 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest, TwoQuickSelectionsLeaveOneLivePage) {
   EXPECT_EQ(StateOf(page), state);
 }
 
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        CmdShiftTBringsTheWindowBackWithItsPage) {
+  if (GetParam()) {
+    GTEST_SKIP() << "With one list, a closed window leaves nothing to restore.";
+  }
   Browser* second = CreateBrowser(browser()->GetProfile());
   content::WebContents* page = Pin(second, GURL(kNotes))->GetContents();
   ASSERT_TRUE(ShowsPins(browser(), {GURL(kNotes)}));
@@ -1176,7 +1219,7 @@ IN_PROC_BROWSER_TEST_F(PinsBrowserTest,
 }
 
 // Needs a real window: run it with `pnpm run window-tests`.
-IN_PROC_BROWSER_TEST_F(PinsBrowserTest, MANUAL_TheHazedViewShowsInARealWindow) {
+IN_PROC_BROWSER_TEST_P(PinsBrowserTest, MANUAL_TheHazedViewShowsInARealWindow) {
   Profile* profile = browser()->GetProfile();
   Pin(browser(), GURL(kNotes));
   Browser* second = CreateBrowser(profile);

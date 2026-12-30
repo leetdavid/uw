@@ -8,6 +8,7 @@
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
 #include "chrome/browser/headless/test/headless_mode_browsertest.h"
 #include "chrome/browser/ui/browser.h"
@@ -30,6 +31,7 @@
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
+#include "uw/browser/tab_organization/one_tab_list.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/tab_organization/window_screenshot.h"
 #include "uw/browser/ui/views/pins/inactive_pin_overlay.h"
@@ -44,8 +46,19 @@ constexpr char kIssue[] = "data:text/html,<title>Issue 412</title>";
 // Drags tabs between windows, and clicks, with a real mouse. A headless window
 // takes no drags and no picture of a page, so these need a real one. Run them
 // with `pnpm run window-tests`.
-class SharedTabsDragBrowserTest : public headless::HeadlessModeBrowserTest {
+class SharedTabsDragBrowserTest : public headless::HeadlessModeBrowserTest,
+                                  public testing::WithParamInterface<bool> {
  protected:
+  // With one list of tabs for the windows on a workspace, or with copies.
+  SharedTabsDragBrowserTest() {
+    one_list_.InitWithFeatureState(kUwOneTabList, GetParam());
+  }
+
+  static bool IsLiveIn(Browser* window, const tabs::TabInterface* tab) {
+    return !TabOrganizationController::IsCopy(tab) &&
+           window->tab_strip_model()->HoldsPage(tab);
+  }
+
   tabs::TabInterface* Open(const char* url) {
     content::WebContents* page =
         chrome::AddAndReturnTabAt(browser(), GURL(url), -1, false);
@@ -158,12 +171,22 @@ class SharedTabsDragBrowserTest : public headless::HeadlessModeBrowserTest {
         FROM_HERE, wait.QuitClosure(), delay);
     wait.Run();
   }
+
+ private:
+  base::test::ScopedFeatureList one_list_;
 };
+
+INSTANTIATE_TEST_SUITE_P(,
+                         SharedTabsDragBrowserTest,
+                         testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& mode) {
+                           return mode.param ? "OneList" : "Copies";
+                         });
 
 // Dragging a tab out to the desktop opens a window on its workspace that
 // shows it, and the tab keeps its place in the tree. Dragging it back into
 // the first window closes that window, and the tab shows there once.
-IN_PROC_BROWSER_TEST_F(SharedTabsDragBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsDragBrowserTest,
                        MANUAL_ATabDraggedOutAndBackLeavesNoWindow) {
   Browser* first = browser();
   Open(kMail);
@@ -194,11 +217,11 @@ IN_PROC_BROWSER_TEST_F(SharedTabsDragBrowserTest,
   tabs::TabInterface* out = TabOrganizationController::From(own)->TabFor(id);
   ASSERT_TRUE(out);
   EXPECT_EQ(own->tab_strip_model()->GetActiveTab(), out);
-  EXPECT_FALSE(TabOrganizationController::IsCopy(out));
+  EXPECT_TRUE(IsLiveIn(own, out));
   // The first window's copy is where the tab was.
   tabs::TabInterface* copy = controller->TabFor(id);
   ASSERT_TRUE(copy);
-  EXPECT_TRUE(TabOrganizationController::IsCopy(copy));
+  EXPECT_FALSE(IsLiveIn(first, copy));
   EXPECT_EQ(first->tab_strip_model()->GetIndexOfTab(copy), index_before);
   EXPECT_EQ(controller->DepthFor(copy), depth_before);
 
@@ -210,13 +233,13 @@ IN_PROC_BROWSER_TEST_F(SharedTabsDragBrowserTest,
   }));
   SaveWindowScreenshot(first, "shared-tabs-dragged-back");
   EXPECT_EQ(CountOf(first, kIssues), 1);
-  EXPECT_FALSE(TabOrganizationController::IsCopy(TabAt(first, kIssues)));
+  EXPECT_TRUE(IsLiveIn(first, TabAt(first, kIssues)));
 }
 
 // The window a page left shows a picture of the page, hazed, with "Open
 // here". Bringing that window to the front brings the page back, and so does
 // a click on the hazed view.
-IN_PROC_BROWSER_TEST_F(SharedTabsDragBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsDragBrowserTest,
                        MANUAL_TheHazedViewShowsThePageAndFocusBringsItBack) {
   Browser* first = browser();
   Place(first, gfx::Rect(0, 40, 500, 600));
@@ -235,7 +258,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsDragBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] { return TabAt(second, kMail); }));
   pick(second, TabAt(second, kMail));
   ASSERT_TRUE(base::test::RunUntil([&] {
-    return TabOrganizationController::IsCopy(mail) &&
+    return !IsLiveIn(first, mail) &&
            InactivePinOverlay::From(first)->GetShownView();
   }));
   EXPECT_FALSE(
@@ -245,7 +268,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsDragBrowserTest,
 
   first->GetWindow()->Activate();
   ASSERT_TRUE(base::test::RunUntil([&] {
-    return !TabOrganizationController::IsCopy(mail) &&
+    return IsLiveIn(first, mail) &&
            !InactivePinOverlay::From(first)->GetShownView();
   }));
 
@@ -253,7 +276,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsDragBrowserTest,
   // the hazed view until it is clicked.
   TabOrganizationController::From(second)->BringLivePage(TabAt(second, kMail));
   ASSERT_TRUE(base::test::RunUntil([&] {
-    return TabOrganizationController::IsCopy(mail) &&
+    return !IsLiveIn(first, mail) &&
            InactivePinOverlay::From(first)->GetShownView();
   }));
   ui_controls::EnableUIControls();
@@ -264,7 +287,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsDragBrowserTest,
   PressMouse(ui_controls::DOWN);
   PressMouse(ui_controls::UP);
   EXPECT_TRUE(base::test::RunUntil([&] {
-    return !TabOrganizationController::IsCopy(mail) &&
+    return IsLiveIn(first, mail) &&
            !InactivePinOverlay::From(first)->GetShownView();
   }));
 }

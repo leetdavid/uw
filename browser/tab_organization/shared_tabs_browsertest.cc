@@ -93,6 +93,7 @@
 #include "ui/views/view_utils.h"
 #include "url/gurl.h"
 #include "uw/browser/agent/run_window.h"
+#include "uw/browser/tab_organization/one_tab_list.h"
 #include "uw/browser/tab_organization/shared_tree.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/tab_organization/window_screenshot.h"
@@ -116,17 +117,38 @@ TabOrganizationController* ControllerOf(Browser* window) {
   return TabOrganizationController::From(window);
 }
 
+// Whether `tab` is a blank tab its window opened with and nobody used. Only
+// that window shows it.
+bool IsUnusedBlank(Browser* window, const tabs::TabInterface* tab) {
+  const std::optional<PageId> id = ControllerOf(window)->IdFor(tab);
+  return id && std::ranges::any_of(GetAllBrowserWindowInterfaces(),
+                                   [&](BrowserWindowInterface* other) {
+                                     const auto* controller =
+                                         TabOrganizationController::From(other);
+                                     return controller &&
+                                            controller->unused_blank() == id;
+                                   });
+}
+
+// Whether `window` has the live page of `tab`. One window at most does.
+bool IsLiveIn(Browser* window, const tabs::TabInterface* tab) {
+  return !TabOrganizationController::IsCopy(tab) &&
+         window->tab_strip_model()->HoldsPage(tab);
+}
+
+bool IsUnloaded(const tabs::TabInterface* tab) {
+  return SharedTree::IsUnloaded(tab->GetContents());
+}
+
 // Each regular tab of `window`, in order: its address, its task's title, or
 // "-" for the Scratchpad, with "folded" when the task is, and its depth. Leaves
-// out the window's unused blank tab, which no other window shows.
+// out unused blank tabs.
 std::vector<std::string> Layout(Browser* window) {
   TabStripModel* tabs = window->tab_strip_model();
   std::vector<std::string> rows;
   for (int i = tabs->IndexOfFirstNonPinnedTab(); i < tabs->count(); ++i) {
     tabs::TabInterface* tab = tabs->GetTabAtIndex(i);
-    if (ControllerOf(window)->unused_blank() &&
-        ControllerOf(window)->unused_blank() ==
-            ControllerOf(window)->IdFor(tab)) {
+    if (IsUnusedBlank(window, tab)) {
       continue;
     }
     std::string task = "-";
@@ -204,10 +226,14 @@ Browser* NewWindow(const std::vector<BrowserWindowInterface*>& known) {
   return nullptr;
 }
 
-// How many of `window`'s tabs show the new tab page.
+// How many of the tabs `window` shows are on the new tab page.
 int BlankTabs(Browser* window) {
   int blank = 0;
   for (int i = 0; i < window->tab_strip_model()->count(); ++i) {
+    if (ControllerOf(window)->IsHidden(
+            window->tab_strip_model()->GetTabAtIndex(i))) {
+      continue;
+    }
     const GURL& url =
         window->tab_strip_model()->GetWebContentsAt(i)->GetVisibleURL();
     if (url.SchemeIs("chrome") &&
@@ -237,7 +263,7 @@ int LivePages(const std::vector<Browser*>& windows, const char* url) {
     for (int i = 0; i < window->tab_strip_model()->count(); ++i) {
       tabs::TabInterface* tab = window->tab_strip_model()->GetTabAtIndex(i);
       if (tab->GetContents()->GetLastCommittedURL() == GURL(url) &&
-          !TabOrganizationController::IsCopy(tab)) {
+          IsLiveIn(window, tab)) {
         ++live;
       }
     }
@@ -319,9 +345,8 @@ std::string Layouts(const std::vector<Browser*>& windows) {
       text += base::StringPrintf(
           "  %s %s%s %s%s\n",
           tab->GetContents()->GetLastCommittedURL().spec().c_str(),
-          id ? id->value().c_str() : "-",
-          TabOrganizationController::IsCopy(tab) ? " copy" : "", task.c_str(),
-          i == tabs->active_index() ? " selected" : "");
+          id ? id->value().c_str() : "-", IsLiveIn(window, tab) ? "" : " copy",
+          task.c_str(), i == tabs->active_index() ? " selected" : "");
     }
   }
   return text;
@@ -380,8 +405,15 @@ class QuietTabSearchPage : public tab_search::mojom::Page {
   mojo::Receiver<tab_search::mojom::Page> receiver_{this};
 };
 
-class SharedTabsBrowserTest : public headless::HeadlessModeBrowserTest {
+// Runs each test with one list of tabs for the windows on a workspace, and with
+// copies of each other's tabs.
+class SharedTabsBrowserTest : public headless::HeadlessModeBrowserTest,
+                              public testing::WithParamInterface<bool> {
  public:
+  SharedTabsBrowserTest() {
+    one_list_.InitWithFeatureState(kUwOneTabList, GetParam());
+  }
+
   void SetUpOnMainThread() override {
     headless::HeadlessModeBrowserTest::SetUpOnMainThread();
     // A page that counts in its title, as a timer does.
@@ -427,7 +459,16 @@ class SharedTabsBrowserTest : public headless::HeadlessModeBrowserTest {
     base::RunLoop().RunUntilIdle();
     return window->tab_strip_model()->GetTabForWebContents(page);
   }
+
+ private:
+  base::test::ScopedFeatureList one_list_;
 };
+
+std::string ModeName(const testing::TestParamInfo<bool>& mode) {
+  return mode.param ? "OneList" : "Copies";
+}
+
+INSTANTIATE_TEST_SUITE_P(, SharedTabsBrowserTest, testing::Bool(), &ModeName);
 
 // Starts with no blank tab of the test's own, so the session alone decides
 // what each window shows after a restart.
@@ -438,10 +479,15 @@ class SharedTabsRestartBrowserTest : public SharedTabsBrowserTest {
   }
 };
 
+INSTANTIATE_TEST_SUITE_P(,
+                         SharedTabsRestartBrowserTest,
+                         testing::Bool(),
+                         &ModeName);
+
 // A page still loading in a tab that moves to a new window, from a window that
 // then closes, loads there. Chromium's navigation kept a pointer to the window
 // it started in after that window was gone (T402).
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        APageLoadingWhenItsWindowClosesLoadsInItsNewWindow) {
   Browser* first = browser();
   NavigateParams params(first, embedded_test_server()->GetURL("/slow?2"),
@@ -467,7 +513,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   EXPECT_EQ(page->GetLastCommittedURL().path(), "/slow");
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, WindowsOnAWorkspaceShowOneTree) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, WindowsOnAWorkspaceShowOneTree) {
   Browser* first = browser();
   Open(first, kMail);
   Open(first, kIssues);
@@ -532,7 +578,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, WindowsOnAWorkspaceShowOneTree) {
 // task: the copy's and the one that came. The order went by the copy's, listed
 // first, and once the copy closed the task's group stayed at the end, below
 // the Scratchpad (T418, found by T404's random runs).
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        ATaskMovedBehindALoneTabKeepsTheTreesOrder) {
   Browser* first = browser();
   Browser* second = CreateBrowser(first->GetProfile());
@@ -569,7 +615,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   })) << Layouts({first, second});
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, AnotherWorkspaceShowsNoneOfIt) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, AnotherWorkspaceShowsNoneOfIt) {
   Browser* first = browser();
   Open(first, kMail);
   WorkspaceList& list = WorkspaceList::Get();
@@ -589,32 +635,30 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, AnotherWorkspaceShowsNoneOfIt) {
   EXPECT_EQ(Layout(first).size(), 2u);
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, SelectingACopyBringsItsLivePage) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, SelectingACopyBringsItsLivePage) {
   Browser* first = browser();
   tabs::TabInterface* notes = Open(first, kNotes, /*select=*/true);
   ASSERT_TRUE(content::ExecJs(notes->GetContents(), kTypeIntoNotes));
   Browser* second = CreateBrowser(first->GetProfile());
   ASSERT_TRUE(base::test::RunUntil([&] { return InStep(first, second); }));
   tabs::TabInterface* copy = TabAt(second, kNotes);
-  ASSERT_TRUE(TabOrganizationController::IsCopy(copy));
+  ASSERT_FALSE(IsLiveIn(second, copy));
 
   SelectByClick(second, copy);
-  ASSERT_TRUE(base::test::RunUntil(
-      [&] { return !TabOrganizationController::IsCopy(copy); }));
-  EXPECT_TRUE(TabOrganizationController::IsCopy(notes));
+  ASSERT_TRUE(base::test::RunUntil([&] { return IsLiveIn(second, copy); }));
+  EXPECT_FALSE(IsLiveIn(first, notes));
   EXPECT_EQ("half-typed", content::EvalJs(copy->GetContents(), kNotesInput));
   // The first window still has it selected, so it shows the hazed view.
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return InactivePinOverlay::From(first)->GetShownView(); }));
 
   ControllerOf(first)->BringLivePage(notes);
-  ASSERT_TRUE(base::test::RunUntil(
-      [&] { return !TabOrganizationController::IsCopy(notes); }));
+  ASSERT_TRUE(base::test::RunUntil([&] { return IsLiveIn(first, notes); }));
   EXPECT_EQ("half-typed", content::EvalJs(notes->GetContents(), kNotesInput));
   EXPECT_FALSE(InactivePinOverlay::From(first)->GetShownView());
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        FocusingTheWindowBringsItsLivePage) {
   Browser* first = browser();
   tabs::TabInterface* notes = Open(first, kNotes, /*select=*/true);
@@ -627,14 +671,13 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
 
   Focus(first);
 
-  ASSERT_TRUE(base::test::RunUntil(
-      [&] { return !TabOrganizationController::IsCopy(notes); }));
+  ASSERT_TRUE(base::test::RunUntil([&] { return IsLiveIn(first, notes); }));
   EXPECT_EQ("half-typed", content::EvalJs(notes->GetContents(), kNotesInput));
   EXPECT_FALSE(InactivePinOverlay::From(first)->GetShownView());
   EXPECT_TRUE(InactivePinOverlay::From(second)->GetShownView());
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ACopyFollowsItsLivePage) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, ACopyFollowsItsLivePage) {
   Browser* first = browser();
   tabs::TabInterface* notes = Open(first, kNotes);
   Browser* second = CreateBrowser(first->GetProfile());
@@ -648,7 +691,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ACopyFollowsItsLivePage) {
 
 // A tab opened in one window shows its page's title in the other window's
 // row, though the copy there was made before the page had loaded.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ACopysRowShowsItsPagesTitle) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, ACopysRowShowsItsPagesTitle) {
   Browser* first = browser();
   Browser* second = CreateBrowser(first->GetProfile());
   ASSERT_TRUE(base::test::RunUntil([&] { return InStep(first, second); }));
@@ -666,7 +709,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ACopysRowShowsItsPagesTitle) {
 }
 
 // A copy's row shows its page's icon too, once the page has one.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ACopysRowShowsItsPagesIcon) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, ACopysRowShowsItsPagesIcon) {
   Browser* first = browser();
   Browser* second = CreateBrowser(first->GetProfile());
   ASSERT_TRUE(base::test::RunUntil([&] { return InStep(first, second); }));
@@ -677,12 +720,11 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ACopysRowShowsItsPagesIcon) {
       embedded_test_server()->GetURL("/favicon/page_with_favicon.html")));
   EXPECT_TRUE(base::test::RunUntil([&] {
     tabs::TabInterface* copy = IconPageIn(second);
-    return copy && TabOrganizationController::IsCopy(copy) &&
-           RowShowsItsPage(second, copy);
+    return copy && !IsLiveIn(second, copy) && RowShowsItsPage(second, copy);
   }));
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ReloadInACopyRunsInTheLivePage) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, ReloadInACopyRunsInTheLivePage) {
   Browser* first = browser();
   tabs::TabInterface* notes = Open(first, kNotes, /*select=*/true);
   Browser* second = CreateBrowser(first->GetProfile());
@@ -693,16 +735,14 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ReloadInACopyRunsInTheLivePage) {
   second->tab_strip_model()->ActivateTabAt(
       second->tab_strip_model()->GetIndexOfTab(copy));
   base::RunLoop().RunUntilIdle();
-  ASSERT_TRUE(TabOrganizationController::IsCopy(copy));
+  ASSERT_FALSE(IsLiveIn(second, copy));
 
-  chrome::Reload(second, WindowOpenDisposition::CURRENT_TAB);
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    return !TabOrganizationController::IsCopy(copy) &&
-           TabOrganizationController::IsCopy(notes);
-  }));
+  chrome::ExecuteCommand(second, IDC_RELOAD);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return IsLiveIn(second, copy) && !IsLiveIn(first, notes); }));
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        AnUnloadedPageLoadsInTheWindowThatPicksIt) {
   Browser* first = browser();
   const std::string url = embedded_test_server()->GetURL("/title1.html").spec();
@@ -722,24 +762,23 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
                       performance_manager::policies::DiscardEligibilityPolicy::
                           DiscardReason::PROACTIVE));
   EXPECT_TRUE(live->GetContents()->WasDiscarded());
-  EXPECT_FALSE(TabOrganizationController::IsCopy(live));
+  EXPECT_TRUE(IsLiveIn(first, live));
   EXPECT_TRUE(ControllerOf(first)->IdFor(live) == id);
   EXPECT_TRUE(InStep(first, second));
 
   tabs::TabInterface* copy = TabAt(second, url.c_str());
-  ASSERT_TRUE(copy && TabOrganizationController::IsCopy(copy));
+  ASSERT_TRUE(copy && !IsLiveIn(second, copy));
   SelectByClick(second, copy);
   EXPECT_TRUE(base::test::RunUntil([&] {
     content::WebContents* page = copy->GetContents();
-    return !TabOrganizationController::IsCopy(copy) &&
-           TabOrganizationController::IsCopy(live) &&
+    return IsLiveIn(second, copy) && !IsLiveIn(first, live) &&
            !page->GetController().NeedsReload() && !page->IsLoading() &&
            page->GetPrimaryMainFrame()->IsRenderFrameLive();
   }));
   EXPECT_TRUE(ControllerOf(second)->IdFor(copy) == id);
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, PrivateWindowsKeepTheirOwnTabs) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, PrivateWindowsKeepTheirOwnTabs) {
   Browser* first = browser();
   Open(first, kMail);
   Browser* private_window = CreateIncognitoBrowser(first->GetProfile());
@@ -752,7 +791,8 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, PrivateWindowsKeepTheirOwnTabs) {
 // A page whose Find was open goes on to another window, and the window it left
 // closes. The page kept the first window's find bar for Find's focus, and the
 // second window's find bar used it after it was gone (T409).
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, FindGoesWithAPageToAnotherWindow) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
+                       FindGoesWithAPageToAnotherWindow) {
   Browser* first = browser();
   Profile* profile = first->GetProfile();
   tabs::TabInterface* mail = Open(first, kMail, /*select=*/true);
@@ -765,9 +805,8 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, FindGoesWithAPageToAnotherWindow) 
   Browser* second = CreateBrowser(profile);
   ASSERT_TRUE(base::test::RunUntil([&] { return InStep(first, second); }));
   SelectByClick(second, TabAt(second, kMail));
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    return !TabOrganizationController::IsCopy(TabAt(second, kMail));
-  }));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return IsLiveIn(second, TabAt(second, kMail)); }));
   CloseBrowserSynchronously(first);
 
   TabStripModel* tabs = second->tab_strip_model();
@@ -778,7 +817,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, FindGoesWithAPageToAnotherWindow) 
       second->GetFeatures().GetFindBarController()->find_bar()->IsFindBarVisible());
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        ClosingOneOfTwoWindowsClosesNoTab) {
   Browser* first = browser();
   Profile* profile = first->GetProfile();
@@ -791,7 +830,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   tabs::TabInterface* kept = TabAt(second, kNotes);
   ASSERT_TRUE(kept);
   // The second window took the live page, half-typed input and all.
-  EXPECT_FALSE(TabOrganizationController::IsCopy(kept));
+  EXPECT_TRUE(IsLiveIn(second, kept));
   EXPECT_EQ("half-typed", content::EvalJs(kept->GetContents(), kNotesInput));
   // Cmd+Shift+T has no window to bring back.
   for (const auto& entry :
@@ -825,7 +864,7 @@ class CloseOnInsert : public TabStripModelObserver {
 // A window that closes while another window on its workspace reports a change
 // hands its live pages over once that change is done. Handing them over during
 // it crashed uw (T413).
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        AWindowClosingWhileAnotherChangesHandsOverAfter) {
   Browser* first = browser();
   Profile* profile = first->GetProfile();
@@ -839,11 +878,11 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] { return !IsOpen(first); }));
   tabs::TabInterface* kept = TabAt(second, kNotes);
   ASSERT_TRUE(kept);
-  EXPECT_FALSE(TabOrganizationController::IsCopy(kept));
+  EXPECT_TRUE(IsLiveIn(second, kept));
   EXPECT_EQ("half-typed", content::EvalJs(kept->GetContents(), kNotesInput));
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        TheLastWindowKeepsItsTabsUntilAnotherShowsThem) {
   Profile* profile = browser()->GetProfile();
   // A private window, so the app keeps a window of its own.
@@ -862,9 +901,9 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] { return kept->keeper(); }));
   EXPECT_TRUE(IsOpen(first));
   EXPECT_FALSE(first->GetWindow()->IsVisible());
-  EXPECT_TRUE(TabOrganizationController::IsCopy(TabAt(first, kMail)));
-  EXPECT_FALSE(TabOrganizationController::IsCopy(
-      first->tab_strip_model()->GetTabForWebContents(timer)));
+  EXPECT_TRUE(IsUnloaded(TabAt(first, kMail)));
+  EXPECT_FALSE(
+      IsUnloaded(first->tab_strip_model()->GetTabForWebContents(timer)));
 
   // A new window on the workspace shows the tabs, takes the timer live, and
   // the kept window closes.
@@ -879,19 +918,19 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
     }
   }
   ASSERT_TRUE(counting);
-  EXPECT_FALSE(TabOrganizationController::IsCopy(counting));
+  EXPECT_TRUE(IsLiveIn(second, counting));
+  EXPECT_FALSE(IsUnloaded(counting));
   // The unloaded page loads again once selected.
   tabs::TabInterface* mail = TabAt(second, kMail);
   SelectByClick(second, mail);
   ASSERT_TRUE(base::test::RunUntil([&] {
-    return !TabOrganizationController::IsCopy(mail) &&
-           mail->GetContents()->GetTitle() == u"Mail";
+    return !IsUnloaded(mail) && mail->GetContents()->GetTitle() == u"Mail";
   }));
 }
 
 // A page no window holds, as one unloaded while the last window was kept,
 // loads where it is selected, and the hazed view over it goes.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        APageNoWindowHoldsLoadsWithoutTheHazedView) {
   Profile* profile = browser()->GetProfile();
   CreateIncognitoBrowser(profile);
@@ -900,7 +939,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   first->GetWindow()->Close();
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return WorkspaceWindow::From(first)->keeper(); }));
-  ASSERT_TRUE(TabOrganizationController::IsCopy(TabAt(first, kMail)));
+  ASSERT_TRUE(IsUnloaded(TabAt(first, kMail)));
   Browser* second = CreateBrowser(profile);
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return !IsOpen(first) && TabAt(second, kMail); }));
@@ -908,12 +947,11 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   // Mail is the last change to the tab strip.
   Open(second, kIssues, /*select=*/true);
   tabs::TabInterface* mail = TabAt(second, kMail);
-  ASSERT_TRUE(TabOrganizationController::IsCopy(mail));
+  ASSERT_TRUE(IsUnloaded(mail));
 
   SelectByClick(second, mail);
   ASSERT_TRUE(base::test::RunUntil([&] {
-    return !TabOrganizationController::IsCopy(mail) &&
-           mail->GetContents()->GetTitle() == u"Mail";
+    return !IsUnloaded(mail) && mail->GetContents()->GetTitle() == u"Mail";
   }));
   EXPECT_FALSE(InactivePinOverlay::From(second)->GetShownView());
 }
@@ -921,7 +959,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
 // The last window keeps live the pages still at work, as Memory Saver would:
 // one that plays sound, one with unsaved input, and one the agent works in.
 // A page doing nothing unloads.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        TheLastWindowKeepsPagesAtWorkLive) {
   Profile* profile = browser()->GetProfile();
   CreateIncognitoBrowser(profile);
@@ -961,15 +999,14 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   first->GetWindow()->Close();
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return WorkspaceWindow::From(first)->keeper(); }));
-  ASSERT_TRUE(base::test::RunUntil(
-      [&] { return TabOrganizationController::IsCopy(mail); }));
-  EXPECT_FALSE(TabOrganizationController::IsCopy(playing));
-  EXPECT_FALSE(TabOrganizationController::IsCopy(notes));
-  EXPECT_FALSE(TabOrganizationController::IsCopy(agent));
+  ASSERT_TRUE(base::test::RunUntil([&] { return IsUnloaded(mail); }));
+  EXPECT_FALSE(IsUnloaded(playing));
+  EXPECT_FALSE(IsUnloaded(notes));
+  EXPECT_FALSE(IsUnloaded(agent));
   agents->ResetForTesting();
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        TheLastTabClosesEveryWindowOnTheWorkspace) {
   Profile* profile = browser()->GetProfile();
   CreateIncognitoBrowser(profile);
@@ -1002,7 +1039,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
 // Moving a tab to a window of its own, as dragging it out does, opens a
 // window on its workspace that shows it, and the tab keeps its place. Moving
 // it back closes that window.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        ATabMovedOutKeepsItsPlaceAndItsWindowClosesAfter) {
   Browser* first = browser();
   Open(first, kMail);
@@ -1023,14 +1060,14 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   EXPECT_EQ(Layout(first), before);
   EXPECT_EQ(own->tab_strip_model()->GetActiveTab(),
             ControllerOf(own)->TabFor(id));
-  EXPECT_FALSE(TabOrganizationController::IsCopy(TabAt(own, kIssues)));
-  EXPECT_TRUE(TabOrganizationController::IsCopy(TabAt(first, kIssues)));
+  EXPECT_TRUE(IsLiveIn(own, TabAt(own, kIssues)));
+  EXPECT_FALSE(IsLiveIn(first, TabAt(first, kIssues)));
 
   chrome::MoveTabsToExistingWindow(
       own, first, {own->tab_strip_model()->GetIndexOfTab(TabAt(own, kIssues))});
   ASSERT_TRUE(base::test::RunUntil([&] {
     return !IsOpen(own) && TabAt(first, kIssues) &&
-           !TabOrganizationController::IsCopy(TabAt(first, kIssues));
+           IsLiveIn(first, TabAt(first, kIssues));
   }));
   EXPECT_EQ(std::ranges::count_if(Layout(first),
                                   [](const std::string& row) {
@@ -1044,7 +1081,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
 // workspace, keeps its row there, and stays open when that window changes
 // next. The window left alone missed the tab's return, had no row for it, and
 // at its next change closed the tab in its new window (T408).
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        ATabMovedOutOfAWindowLeftAloneStaysOpen) {
   Profile* profile = browser()->GetProfile();
   // A private window, so the app keeps a window of its own.
@@ -1080,8 +1117,11 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
 
 // Moving a window's only tab to another window on its workspace closes the
 // window it left, with no tab in it, and the other window keeps the tab.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        AWindowWhoseOnlyTabMovesToAnotherWindowCloses) {
+  if (GetParam()) {
+    GTEST_SKIP() << "With one list, no tab moves between these windows.";
+  }
   Browser* first = browser();
   tabs::TabInterface* mail = Open(first, kMail);
   Browser* second = CreateBrowser(first->GetProfile());
@@ -1102,13 +1142,13 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   base::RunLoop().RunUntilIdle();
   ASSERT_TRUE(IsOpen(second));
   EXPECT_EQ(Count(second, kMail), 1);
-  EXPECT_FALSE(TabOrganizationController::IsCopy(TabAt(second, kMail)));
+  EXPECT_TRUE(IsLiveIn(second, TabAt(second, kMail)));
 }
 
 // A drag that takes a tab out of its window opens a window that waits to join
 // until the drag ends. When the tab comes back in, that window closes, and
 // when the drag ends it joins nothing, since Chromium is about to delete it.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        AWindowOpenedAndClosedWithinOneDragTakesNoTabs) {
   Browser* first = browser();
   Open(first, kMail);
@@ -1139,12 +1179,15 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] { return !IsOpen(own); }));
   base::RunLoop().RunUntilIdle();
   EXPECT_EQ(Count(first, kIssues), 1);
-  EXPECT_FALSE(TabOrganizationController::IsCopy(TabAt(first, kIssues)));
+  EXPECT_TRUE(IsLiveIn(first, TabAt(first, kIssues)));
 }
 
 // While one window drags tabs, the others leave their sidebars alone, and
 // catch up at the drop (T400).
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, OtherWindowsWaitForTheDrop) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, OtherWindowsWaitForTheDrop) {
+  if (GetParam()) {
+    GTEST_SKIP() << "With one list, every sidebar moves at once.";
+  }
   Browser* first = browser();
   Open(first, kMail);
   Open(first, kIssues);
@@ -1165,7 +1208,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, OtherWindowsWaitForTheDrop) {
   EXPECT_GT(updates, 0);
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, AWindowUsedForAnotherTabStays) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, AWindowUsedForAnotherTabStays) {
   Browser* first = browser();
   Open(first, kMail);
   tabs::TabInterface* issues = Open(first, kIssues);
@@ -1182,14 +1225,13 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, AWindowUsedForAnotherTabStays) {
   SelectByClick(own, TabAt(own, kMail));
   chrome::MoveTabsToExistingWindow(
       own, first, {own->tab_strip_model()->GetIndexOfTab(TabAt(own, kIssues))});
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    return !TabOrganizationController::IsCopy(TabAt(first, kIssues));
-  }));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return IsLiveIn(first, TabAt(first, kIssues)); }));
   base::RunLoop().RunUntilIdle();
   EXPECT_TRUE(IsOpen(own));
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        ATabMovedToAnotherWorkspaceLeavesThisOne) {
   Browser* first = browser();
   Profile* profile = first->GetProfile();
@@ -1216,7 +1258,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] {
     return TabAt(other, kMail) && !TabAt(first, kMail) && !TabAt(second, kMail);
   }));
-  EXPECT_FALSE(TabOrganizationController::IsCopy(TabAt(other, kMail)));
+  EXPECT_TRUE(IsLiveIn(other, TabAt(other, kMail)));
 }
 
 // The window that shows `workspace` behind `window`, once there is one.
@@ -1229,7 +1271,7 @@ Browser* PartnerOn(Browser* window, const std::string& workspace) {
   return nullptr;
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        ATaskMovedToAnotherWorkspaceKeepsItsShapeAndPages) {
   Browser* first = browser();
   Open(first, kMail);
@@ -1250,9 +1292,8 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
       [&] { return TabAt(second, kIssue) && InStep(first, second); }));
   // The second window takes the live page of Notes, so the move fetches it.
   SelectByClick(second, TabAt(second, kNotes));
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    return !TabOrganizationController::IsCopy(TabAt(second, kNotes));
-  }));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return IsLiveIn(second, TabAt(second, kNotes)); }));
   WorkspaceList& list = WorkspaceList::Get();
   const std::string personal =
       list.Add("Personal", std::string(list.UnusedIcon()),
@@ -1270,7 +1311,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
            rows[0] == std::string(kIssue) + " Trip 0" &&
            rows[1] == std::string(kNotes) + " Trip 1";
   })) << (other ? base::JoinString(Layout(other), ", ") : "no window");
-  EXPECT_FALSE(TabOrganizationController::IsCopy(TabAt(other, kNotes)));
+  EXPECT_TRUE(IsLiveIn(other, TabAt(other, kNotes)));
   EXPECT_EQ(content::EvalJs(TabAt(other, kNotes)->GetContents(), kNotesInput),
             "half-typed");
   TabOrganizationController* there = ControllerOf(other);
@@ -1282,7 +1323,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   EXPECT_TRUE(InStep(first, second));
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        DroppedTabsGoToTheEndOfTheOtherScratchpad) {
   Browser* first = browser();
   Open(first, kMail);
@@ -1315,7 +1356,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   EXPECT_TRUE(TabAt(first, kMail));
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        MovingAWorkspacesLastTaskLeavesABlankTab) {
   Browser* first = browser();
   tabs::TabInterface* mail = Open(first, kMail, /*select=*/true);
@@ -1344,7 +1385,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   EXPECT_FALSE(tabs->GetActiveTab()->GetGroup());
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        CmdNOpensTheCommandBarOverABlankTabThatGoesUnused) {
   Browser* first = browser();
   Open(first, kMail);
@@ -1378,7 +1419,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
 
 // A new window's blank tab shows only there until it is used, whatever changes
 // in the other windows meanwhile.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        ABlankTabShowsInOtherWindowsOnceUsed) {
   Browser* first = browser();
   Open(first, kMail);
@@ -1424,7 +1465,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
 
 // Once a blank tab is all the workspace has left, every window shows it, so
 // closing a tab in one window closes no other window.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        ClosingTheOtherTabsLeavesABlankTabInEachWindow) {
   Browser* first = browser();
   ASSERT_TRUE(ui_test_utils::NavigateToURL(first, GURL(kMail)));
@@ -1446,7 +1487,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
 
 // Quitting closes the windows, so a new window's unused blank tab goes with
 // them and does not come back after a restart.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        PRE_AnUnusedBlankTabGoesWhenUwQuits) {
   Browser* first = browser();
   SessionStartupPref::SetStartupPref(
@@ -1464,7 +1505,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   base::RunLoop().RunUntilIdle();
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, AnUnusedBlankTabGoesWhenUwQuits) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, AnUnusedBlankTabGoesWhenUwQuits) {
   Profile* profile = browser()->GetProfile();
   std::vector<Browser*> windows;
   ASSERT_TRUE(base::test::RunUntil([&] {
@@ -1480,7 +1521,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, AnUnusedBlankTabGoesWhenUwQuits) {
 // A new window on a workspace with many tabs takes in every copy at once, so
 // its sidebar shows whole with nothing sliding in, and every page keeps its
 // place.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ANewWindowHasEveryTabAtOnce) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, ANewWindowHasEveryTabAtOnce) {
   Browser* first = browser();
   constexpr int kPages = 40;
   for (int i = 0; i < kPages; ++i) {
@@ -1502,8 +1543,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ANewWindowHasEveryTabAtOnce) {
   const auto copies = [](Browser* window) {
     int copies = 0;
     for (int i = 0; i < window->tab_strip_model()->count(); ++i) {
-      copies += TabOrganizationController::IsCopy(
-          window->tab_strip_model()->GetTabAtIndex(i));
+      copies += !IsLiveIn(window, window->tab_strip_model()->GetTabAtIndex(i));
     }
     return copies;
   };
@@ -1546,16 +1586,15 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, ANewWindowHasEveryTabAtOnce) {
 
 // The command bar's list of open tabs, like tab search, has each page once,
 // though every window shows it.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, TabListsShowEachPageOnce) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, TabListsShowEachPageOnce) {
   Browser* first = browser();
   Open(first, kMail);
   Open(first, kIssues);
   Browser* second = CreateBrowser(first->GetProfile());
   ASSERT_TRUE(base::test::RunUntil([&] { return InStep(first, second); }));
   SelectByClick(second, TabAt(second, kIssues));
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    return !TabOrganizationController::IsCopy(TabAt(second, kIssues));
-  }));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return IsLiveIn(second, TabAt(second, kIssues)); }));
 
   std::map<std::string, int> listed;
   for (const auto& tab : TabMatcherDesktop(nullptr, first->GetProfile())
@@ -1597,7 +1636,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, TabListsShowEachPageOnce) {
 
 // Move to Task lists each task once, however many windows show it, and the
 // tab moves within its own window.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, MoveToTaskListsEachTaskOnce) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, MoveToTaskListsEachTaskOnce) {
   Browser* first = browser();
   Open(first, kMail);
   Open(first, kIssues);
@@ -1643,7 +1682,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, MoveToTaskListsEachTaskOnce) {
 
 // Move Tab to Another Window lists only windows on screen, not a
 // workspace's hidden window or the run window.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        MoveToAnotherWindowListsOnlyShownWindows) {
   Browser* first = browser();
   tabs::TabInterface* mail = Open(first, kMail);
@@ -1675,13 +1714,14 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] { return InStep(first, second); }));
   TabMenuModel menu(nullptr, first->GetFeatures().tab_menu_model_delegate(),
                     tabs, tabs->GetIndexOfTab(mail));
+  // With one list, the second window has the tab already.
   EXPECT_EQ(ItemsOf(menu, TabStripModel::CommandMoveToExistingWindow).size(),
-            1u);
+            GetParam() ? 0u : 1u);
 }
 
 // A task folded in one window folds in the other, where the selected tab
 // keeps its row, until the user picks another tab in it.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, AFoldedTaskKeepsTheSelectedRow) {
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest, AFoldedTaskKeepsTheSelectedRow) {
   Browser* first = browser();
   Open(first, kMail);
   Open(first, kIssues);
@@ -1729,7 +1769,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest, AFoldedTaskKeepsTheSelectedRow) {
 
 // A branch folded in one window stays folded in the other, where the
 // selected tab keeps its row, until the user picks another tab in it.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        AFoldedBranchKeepsTheSelectedRow) {
   Browser* first = browser();
   Open(first, kMail);
@@ -1763,7 +1803,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
 
 // After a restart, each window comes back with its selected tab and each page
 // once, its live page in one window and a copy in the other.
-IN_PROC_BROWSER_TEST_F(SharedTabsRestartBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsRestartBrowserTest,
                        PRE_EachWindowComesBackWithItsSelectedTab) {
   Browser* first = browser();
   Profile* profile = first->GetProfile();
@@ -1783,15 +1823,14 @@ IN_PROC_BROWSER_TEST_F(SharedTabsRestartBrowserTest,
   SelectByClick(first, TabAt(first, kMail));
   SelectByClick(second, TabAt(second, kIssues));
   ASSERT_TRUE(base::test::RunUntil([&] {
-    return !TabOrganizationController::IsCopy(TabAt(first, kMail)) &&
-           !TabOrganizationController::IsCopy(TabAt(second, kIssues)) &&
-           InStep(first, second);
+    return IsLiveIn(first, TabAt(first, kMail)) &&
+           IsLiveIn(second, TabAt(second, kIssues)) && InStep(first, second);
   }));
   // Lets the session take the windows' data before the browser quits.
   base::RunLoop().RunUntilIdle();
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsRestartBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsRestartBrowserTest,
                        EachWindowComesBackWithItsSelectedTab) {
   Profile* profile = browser()->GetProfile();
   Browser* on_mail = nullptr;
@@ -1810,8 +1849,8 @@ IN_PROC_BROWSER_TEST_F(SharedTabsRestartBrowserTest,
     EXPECT_EQ(Count(on_issues, url), 1) << url;
     EXPECT_EQ(LivePages({on_mail, on_issues}, url), 1) << url;
   }
-  EXPECT_FALSE(TabOrganizationController::IsCopy(TabAt(on_mail, kMail)));
-  EXPECT_FALSE(TabOrganizationController::IsCopy(TabAt(on_issues, kIssues)));
+  EXPECT_TRUE(IsLiveIn(on_mail, TabAt(on_mail, kMail)));
+  EXPECT_TRUE(IsLiveIn(on_issues, TabAt(on_issues, kIssues)));
 
   // The task is still one task: renamed in one window, it changes in both.
   for (Browser* window : {on_mail, on_issues}) {
@@ -1830,7 +1869,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsRestartBrowserTest,
 // A window closed as the last on its workspace keeps the workspace's tabs,
 // hidden. After a restart it stays hidden while another window shows, and the
 // next window to show the workspace takes them.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        PRE_AKeptWindowStaysHiddenAfterARestart) {
   Browser* first = browser();
   Profile* profile = first->GetProfile();
@@ -1865,7 +1904,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   base::RunLoop().RunUntilIdle();
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        AKeptWindowStaysHiddenAfterARestart) {
   BrowserWindowInterface* kept = nullptr;
   BrowserWindowInterface* shown = nullptr;
@@ -1900,7 +1939,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   SelectByClick(window, TabAt(window, kIssues));
   EXPECT_TRUE(base::test::RunUntil([&] {
     tabs::TabInterface* issues = TabAt(window, kIssues);
-    return !TabOrganizationController::IsCopy(issues) &&
+    return !IsUnloaded(issues) &&
            issues->GetContents()->GetTitle() == u"Issues";
   }));
 }
@@ -1915,7 +1954,7 @@ std::vector<std::string> LayoutAfterLaunch(Browser* window) {
 }
 
 // After a restart, a copy shows its page's icon before anything loads it.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        PRE_ACopyShowsItsPagesIconAfterARestart) {
   Browser* first = browser();
   Profile* profile = first->GetProfile();
@@ -1933,7 +1972,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   base::RunLoop().RunUntilIdle();
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        ACopyShowsItsPagesIconAfterARestart) {
   Profile* profile = browser()->GetProfile();
   std::vector<Browser*> windows;
@@ -1945,14 +1984,13 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   for (Browser* window : windows) {
     EXPECT_TRUE(base::test::RunUntil([&] {
       return RowShowsItsPage(window, IconPageIn(window));
-    })) << (TabOrganizationController::IsCopy(IconPageIn(window)) ? "copy"
-                                                                  : "live");
+    })) << (IsLiveIn(window, IconPageIn(window)) ? "live" : "copy");
   }
 }
 
 // A page that every window holds as a copy, as once the last window closed,
 // shows its icon after a restart, and so does a new window's copy of it.
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        PRE_APageNoWindowHoldsShowsItsIconAfterARestart) {
   Browser* first = browser();
   Profile* profile = first->GetProfile();
@@ -1965,12 +2003,12 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return ShowsIcon(IconPageIn(first)->GetContents()); }));
   first->GetWindow()->Close();
-  ASSERT_TRUE(base::test::RunUntil(
-      [&] { return TabOrganizationController::IsCopy(IconPageIn(first)); }));
+  ASSERT_TRUE(
+      base::test::RunUntil([&] { return IsUnloaded(IconPageIn(first)); }));
   base::RunLoop().RunUntilIdle();
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                        APageNoWindowHoldsShowsItsIconAfterARestart) {
   Profile* profile = browser()->GetProfile();
   Browser* window = nullptr;
@@ -1979,7 +2017,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsBrowserTest,
     window = windows.size() == 1u ? windows[0] : nullptr;
     return window && IconPageIn(window);
   }));
-  ASSERT_TRUE(TabOrganizationController::IsCopy(IconPageIn(window)));
+  ASSERT_TRUE(IsUnloaded(IconPageIn(window)));
   EXPECT_TRUE(base::test::RunUntil(
       [&] { return RowShowsItsPage(window, IconPageIn(window)); }));
 
@@ -2002,7 +2040,12 @@ class SharedTabsFirstLaunchBrowserTest : public SharedTabsBrowserTest {
   base::test::ScopedFeatureList off_;
 };
 
-IN_PROC_BROWSER_TEST_F(SharedTabsFirstLaunchBrowserTest,
+INSTANTIATE_TEST_SUITE_P(,
+                         SharedTabsFirstLaunchBrowserTest,
+                         testing::Bool(),
+                         &ModeName);
+
+IN_PROC_BROWSER_TEST_P(SharedTabsFirstLaunchBrowserTest,
                        PRE_TheFirstLaunchMergesEachWorkspacesWindows) {
   Browser* back = browser();
   Profile* profile = back->GetProfile();
@@ -2025,15 +2068,14 @@ IN_PROC_BROWSER_TEST_F(SharedTabsFirstLaunchBrowserTest,
 // Each window's tasks and Scratchpad tabs join the workspace's tree, the
 // window in front first. Two tasks of one name stay apart, and nothing loads
 // twice.
-IN_PROC_BROWSER_TEST_F(SharedTabsFirstLaunchBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsFirstLaunchBrowserTest,
                        TheFirstLaunchMergesEachWorkspacesWindows) {
   Profile* profile = browser()->GetProfile();
   Browser* back = nullptr;
   Browser* front = nullptr;
   // Each window holds the live pages it had.
   const auto holds = [](Browser* window, const char* url) {
-    return TabAt(window, url) &&
-           !TabOrganizationController::IsCopy(TabAt(window, url));
+    return TabAt(window, url) && IsLiveIn(window, TabAt(window, url));
   };
   ASSERT_TRUE(base::test::RunUntil([&] {
     const std::vector<Browser*> windows = ShownWindows(profile);

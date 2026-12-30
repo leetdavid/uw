@@ -24,6 +24,7 @@
 #include "base/test/bind.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_command_line.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/threading/thread_restrictions.h"
 #include "base/time/time.h"
 #include "base/values.h"
@@ -83,6 +84,7 @@
 #include "uw/browser/ai_providers/scoped_memory_keychain.h"
 #include "uw/browser/tab_organization/ai_connection.h"
 #include "uw/browser/tab_organization/commands.h"
+#include "uw/browser/tab_organization/one_tab_list.h"
 #include "uw/browser/tab_organization/organizer_log.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/tab_organization/window_screenshot.h"
@@ -2856,17 +2858,29 @@ IN_PROC_BROWSER_TEST_F(AutomaticOrganizerBrowserTest,
 }
 
 // With shared tabs, one organizer asks about the pages of a workspace, through
-// each page's live page, and every window on it shows what it did.
-class SharedTabsOrganizerBrowserTest : public AutomaticOrganizerBrowserTest {
+// each page's live page, and every window on it shows what it did. Each test
+// runs with one list of tabs for the windows, and with copies of each other's.
+class SharedTabsOrganizerBrowserTest
+    : public AutomaticOrganizerBrowserTest,
+      public testing::WithParamInterface<bool> {
  protected:
+  SharedTabsOrganizerBrowserTest() {
+    one_list_.InitWithFeatureState(kUwOneTabList, GetParam());
+  }
+
   // A second window on the workspace, once it shows every tab beside its own
-  // blank one.
+  // blank one, which the first does not show.
   Browser* SecondWindow() {
     const int count = tabs()->count();
     Browser* second = CreateBrowser(browser()->GetProfile());
     EXPECT_TRUE(base::test::RunUntil(
         [&] { return second->tab_strip_model()->count() == count + 1; }));
-    EXPECT_EQ(tabs()->count(), count);
+    if (GetParam()) {
+      EXPECT_TRUE(
+          controller()->IsHidden(second->tab_strip_model()->GetActiveTab()));
+    } else {
+      EXPECT_EQ(tabs()->count(), count);
+    }
     return second;
   }
 
@@ -2903,9 +2917,19 @@ class SharedTabsOrganizerBrowserTest : public AutomaticOrganizerBrowserTest {
         ->visual_data()
         ->title();
   }
+
+ private:
+  base::test::ScopedFeatureList one_list_;
 };
 
-IN_PROC_BROWSER_TEST_F(SharedTabsOrganizerBrowserTest,
+INSTANTIATE_TEST_SUITE_P(,
+                         SharedTabsOrganizerBrowserTest,
+                         testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& one_list) {
+                           return one_list.param ? "OneList" : "Copies";
+                         });
+
+IN_PROC_BROWSER_TEST_P(SharedTabsOrganizerBrowserTest,
                        APageInTwoWindowsIsAskedAboutOnce) {
   const auto [ungrouped, task] = OneTask();
   UseDecisionModel(ProviderFormat::kOpenAiDecisions);
@@ -2928,7 +2952,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsOrganizerBrowserTest,
   EXPECT_EQ(other->card()->headline(), u"Moved to Plan Lisbon trip");
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsOrganizerBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsOrganizerBrowserTest,
                        APageLiveInTheOtherWindowIsAskedAboutThroughIt) {
   const auto [ungrouped, task] = OneTask();
   UseDecisionModel(ProviderFormat::kOpenAiDecisions);
@@ -2949,7 +2973,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsOrganizerBrowserTest,
   EXPECT_NE(requests[0].body.find("Notes about lisbon"), std::string::npos);
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsOrganizerBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsOrganizerBrowserTest,
                        UndoInTheOtherWindowTakesBackTheMove) {
   const auto [ungrouped, task] = OneTask();
   UseDecisionModel(ProviderFormat::kOpenAiDecisions);
@@ -2969,9 +2993,8 @@ IN_PROC_BROWSER_TEST_F(SharedTabsOrganizerBrowserTest,
   EXPECT_EQ(other->DepthFor(TabIn(second, Id(link))), 1);
 }
 
-// A split shows only in the window that made it, and the organizer of
-// another window leaves its tabs alone too.
-IN_PROC_BROWSER_TEST_F(SharedTabsOrganizerBrowserTest,
+// The organizer leaves the tabs of a split in another window alone too.
+IN_PROC_BROWSER_TEST_P(SharedTabsOrganizerBrowserTest,
                        ATabInASplitInTheOtherWindowStaysWhereItIs) {
   const auto [ungrouped, task] = OneTask();
   tabs::TabInterface* page = OpenLinkFrom(tabs()->GetTabAtIndex(0), "lisbon");
@@ -2999,7 +3022,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsOrganizerBrowserTest,
   EXPECT_TRUE(pane->IsSplit());
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsOrganizerBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsOrganizerBrowserTest,
                        NameTaskFromTheOtherWindowNamesItEverywhere) {
   UseLanguageModel();
   Answer("/v1/chat/completions", ChatAnswer("Plan Lisbon trip"));
@@ -3015,7 +3038,7 @@ IN_PROC_BROWSER_TEST_F(SharedTabsOrganizerBrowserTest,
   EXPECT_EQ(Requests().size(), 1u);
 }
 
-IN_PROC_BROWSER_TEST_F(SharedTabsOrganizerBrowserTest,
+IN_PROC_BROWSER_TEST_P(SharedTabsOrganizerBrowserTest,
                        ANewLeaderAsksOnlyAboutWhatChangesAfter) {
   const auto [ungrouped, task] = OneTask();
   UseDecisionModel(ProviderFormat::kOpenAiDecisions);

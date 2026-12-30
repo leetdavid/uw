@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -27,6 +28,7 @@
 #include "base/test/bind.h"
 #include "base/test/insecure_random_generator.h"
 #include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -85,6 +87,7 @@
 #include "uw/browser/agent/chat_tab.h"
 #include "uw/browser/little_window/little_window_commands.h"
 #include "uw/browser/tab_organization/commands.h"
+#include "uw/browser/tab_organization/one_tab_list.h"
 #include "uw/browser/tab_organization/shared_tree.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/terminal/terminal_tab.h"
@@ -109,11 +112,16 @@ constexpr char kShowSwitch[] = "uw-random-show-windows";
 constexpr int kMostTabs = 12;
 constexpr size_t kMostWindows = 3;
 
-// The indexes of the tabs in `tabs` that show their live page, not a copy.
+// Whether the window of `tabs` has the live page of `tab`.
+bool IsLiveIn(const TabStripModel* tabs, const tabs::TabInterface* tab) {
+  return !TabOrganizationController::IsCopy(tab) && tabs->HoldsPage(tab);
+}
+
+// The indexes of the tabs in `tabs` that show their live page.
 std::vector<int> LiveTabs(TabStripModel* tabs) {
   std::vector<int> live;
   for (int i = 0; i < tabs->count(); ++i) {
-    if (!TabOrganizationController::IsCopy(tabs->GetTabAtIndex(i))) {
+    if (IsLiveIn(tabs, tabs->GetTabAtIndex(i))) {
       live.push_back(i);
     }
   }
@@ -263,8 +271,7 @@ class RandomWalkBrowserTest : public headless::HeadlessModeBrowserTest {
   void OpenALink(Browser* window) {
     TabStripModel* tabs = window->tab_strip_model();
     tabs::TabInterface* from = tabs->GetActiveTab();
-    if (!from || TabOrganizationController::IsCopy(from) ||
-        tabs->count() >= kMostTabs) {
+    if (!from || !IsLiveIn(tabs, from) || tabs->count() >= kMostTabs) {
       return;
     }
     const bool behind = Chance(70);
@@ -564,8 +571,7 @@ class RandomWalkBrowserTest : public headless::HeadlessModeBrowserTest {
                           : std::string();
       rows.push_back(base::StringPrintf(
           "%s %s %d%s%s", id ? id->value().c_str() : "?", task.c_str(),
-          organizer->DepthFor(tab),
-          TabOrganizationController::IsCopy(tab) ? " copy" : "",
+          organizer->DepthFor(tab), IsLiveIn(tabs, tab) ? "" : " copy",
           split.c_str()));
     }
     return rows;
@@ -712,17 +718,31 @@ class RandomWalkBrowserTest : public headless::HeadlessModeBrowserTest {
   std::vector<std::string> story_;
 };
 
-class RandomActionsBrowserTest : public RandomWalkBrowserTest,
-                                 public testing::WithParamInterface<int> {};
+// Takes a seed, and whether the windows on a workspace have one list of tabs or
+// copies of each other's.
+class RandomActionsBrowserTest
+    : public RandomWalkBrowserTest,
+      public testing::WithParamInterface<std::tuple<int, bool>> {
+ protected:
+  RandomActionsBrowserTest() {
+    one_list_.InitWithFeatureState(kUwOneTabList, std::get<1>(GetParam()));
+  }
+
+ private:
+  base::test::ScopedFeatureList one_list_;
+};
 
 // Tabs, tasks, windows, and workspaces survive a run of things a person can
 // do with keys, menus, and clicks, and the windows stay in step. Each seed is
 // a different run.
 IN_PROC_BROWSER_TEST_P(RandomActionsBrowserTest, TheWindowsSurviveARandomRun) {
-  Walk(GetParam(), 120);
+  Walk(std::get<0>(GetParam()), 120);
 }
 
-INSTANTIATE_TEST_SUITE_P(Seeds, RandomActionsBrowserTest, testing::Range(1, 9));
+INSTANTIATE_TEST_SUITE_P(Seeds,
+                         RandomActionsBrowserTest,
+                         testing::Combine(testing::Range(1, 9),
+                                          testing::Bool()));
 
 // The same for one run picked on the command line, to hunt with:
 // `--run-manual --uw-random-seed=7 --uw-random-steps=400`, without

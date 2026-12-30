@@ -1,8 +1,8 @@
 // Copyright 2026 The uw Authors. All rights reserved.
 
 #include <memory>
-#include <set>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -71,6 +71,7 @@
 #include "uw/browser/agent/chat_tab.h"
 #include "uw/browser/tab_organization/ai_connection.h"
 #include "uw/browser/tab_organization/commands.h"
+#include "uw/browser/tab_organization/one_tab_list.h"
 #include "uw/browser/tab_organization/shared_tree.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/tab_organization/window_screenshot.h"
@@ -704,6 +705,9 @@ IN_PROC_BROWSER_TEST_F(SplitViewBrowserTest,
 // page put a sidebar out of the tree's order (T407).
 IN_PROC_BROWSER_TEST_F(SplitViewBrowserTest,
                        SplittingAPageInAnotherWindowEndsItsSplitHere) {
+  if (OneTabList()) {
+    GTEST_SKIP() << "With one list, a split shows in every window.";
+  }
   tabs::TabInterface* left = tabs()->GetActiveTab();
   Show(left, 1);
   Run(kSplitRight);
