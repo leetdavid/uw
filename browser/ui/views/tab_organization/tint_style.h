@@ -9,10 +9,6 @@
 
 class BrowserView;
 
-namespace tabs {
-class TabInterface;
-}  // namespace tabs
-
 namespace views {
 class Label;
 class MdTextButton;
@@ -35,8 +31,8 @@ GlassOf GlassOfView(const views::View* view);
 // The browser window `view` belongs to, or null while it is in none.
 BrowserView* BrowserViewOf(const views::View* view);
 
-// The controller of the window `tab` is in, or null for no tab.
-TabOrganizationController* ControllerOf(tabs::TabInterface* tab);
+// The controller of the window that shows `row`, or null while it is in none.
+TabOrganizationController* ControllerOf(const views::View* row);
 
 // The first child of `row` that is a T, or null.
 template <typename T>

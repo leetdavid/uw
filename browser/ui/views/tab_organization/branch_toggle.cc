@@ -114,7 +114,7 @@ void BranchToggle::OnThemeChanged() {
 }
 
 TabOrganizationController* BranchToggle::Controller() const {
-  return ControllerOf(tab_.Get());
+  return ControllerOf(this);
 }
 
 void BranchToggle::Refresh() {

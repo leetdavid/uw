@@ -31,6 +31,7 @@ source_set("workspaces") {
   deps = [
     ":prefs",
     "//uw/browser/little_window:mark",
+    "//uw/browser/tab_organization:page_copy",
     "//chrome/browser/themes",
     "//ui/base/mojom",
     "//ui/color",

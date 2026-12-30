@@ -22,6 +22,7 @@
 #include "ui/gfx/geometry/rect.h"
 #include "ui/menus/simple_menu_model.h"
 #include "uw/browser/tab_organization/commands.h"
+#include "uw/browser/tab_organization/page_copy.h"
 #include "uw/browser/terminal/terminal_tab.h"
 #include "uw/browser/ui/views/command_bar/command_bar.h"
 #include "uw/components/split_view/split_layout.h"
@@ -91,11 +92,15 @@ bool CanRunSplitCommand(tabs::TabInterface* tab, int command) {
   return false;
 }
 
-void RunSplitCommand(tabs::TabInterface* tab, int command) {
+void RunSplitCommand(tabs::TabInterface* tab,
+                     int command,
+                     BrowserWindowInterface* window) {
   if (!CanRunSplitCommand(tab, command)) {
     return;
   }
-  BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
+  if (!window) {
+    window = tab->GetBrowserWindowInterface();
+  }
   TabStripModel* model = window->GetTabStripModel();
   if (command == kMoveOutOfSplit) {
     model->MoveTabOutOfSplit(model->GetIndexOfTab(tab));
@@ -107,7 +112,7 @@ void RunSplitCommand(tabs::TabInterface* tab, int command) {
   }
 
   // The new tab opens as Cmd+T's does, after the tab it splits.
-  model->ActivateTabAt(model->GetIndexOfTab(tab));
+  SelectWithPage(model, tab);
   content::WebContents* contents = tab->GetContents();
   if (command == kMaximizePane || IsMaximized(tab)) {
     PageArea(tab)->ToggleMaximized(contents);

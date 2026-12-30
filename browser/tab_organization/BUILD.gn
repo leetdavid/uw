@@ -14,6 +14,7 @@ source_set("tab_organization") {
   public_deps = [
     ":ai_connection",
     ":hidden_tabs",
+    ":page_copy",
     "//base",
     "//chrome/browser/ui/tabs:tab_strip",
     "//components/tab_groups",
@@ -23,7 +24,6 @@ source_set("tab_organization") {
     "//uw/components/tab_organization",
   ]
   deps = [
-    ":page_copy",
     "//base:i18n",
     "//chrome:strings",
     "//chrome/browser/actor",
@@ -45,6 +45,7 @@ source_set("tab_organization") {
     "//ui/menus",
     "//uw/browser/agent:chat_tab",
     "//uw/browser/ai_providers",
+    "//uw/browser/pins",
     "//uw/browser/terminal",
     "//uw/browser/terminal:close_guard",
     "//uw/browser/workspaces",
@@ -58,9 +59,11 @@ source_set("tab_organization") {
 }
 
 # A page with another page's history and no renderer, as a pin's placeholder
-# and a shared tab's copy are.
+# and a shared tab's copy are, and whether windows share their tabs instead.
 source_set("page_copy") {
   sources = [
+    "one_tab_list.cc",
+    "one_tab_list.h",
     "page_copy.cc",
     "page_copy.h",
   ]
@@ -90,6 +93,7 @@ source_set("browser_tests") {
     "key_card_browsertest.cc",
     "main_thread_work.cc",
     "main_thread_work.h",
+    "one_tab_list_browsertest.cc",
     "shared_tabs_browsertest.cc",
     "speed_benchmark_browsertest.cc",
     "tab_organization_controller_browsertest.cc",

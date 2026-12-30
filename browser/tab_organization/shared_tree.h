@@ -11,14 +11,15 @@
 #include <string>
 #include <vector>
 
-#include "base/feature_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/timer/timer.h"
+#include "components/tab_groups/tab_group_id.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_interface.h"
 #include "ui/gfx/image/image_skia.h"
+#include "uw/browser/tab_organization/one_tab_list.h"
 #include "uw/components/tab_organization/page_tree.h"
 
 namespace content {
@@ -28,10 +29,6 @@ class WebContents;
 namespace uw {
 
 class TabOrganizationController;
-
-// Shows a workspace's tabs in every window on it. Turned off, each window
-// keeps tabs of its own, as in Chromium.
-BASE_DECLARE_FEATURE(kUwSharedTabs);
 
 // The tab tree of one workspace and what goes with it: collapsed branches,
 // kept and held tabs, and the names uw gave tasks. Every window showing the
@@ -50,6 +47,13 @@ class SharedTree : public base::RefCounted<SharedTree> {
   static scoped_refptr<SharedTree> For(const std::string& workspace);
 
   PageTree& tree() { return tree_; }
+  // With one list, the page each of its tabs shows, and the key of each task
+  // that is not keyed by its own tab group's id.
+  std::map<tabs::TabHandle, PageId>& ids() { return ids_; }
+  std::map<tab_groups::TabGroupId, std::string>& keys() { return keys_; }
+  // With one list, pages the session brought back only to say which tab a
+  // window showed. The page itself comes with the window that led the list.
+  std::set<PageId>& stand_ins() { return stand_ins_; }
   std::set<PageId>& collapsed() { return collapsed_; }
   // Kept tabs, each with the task it was kept in.
   std::map<PageId, std::string>& kept() { return kept_; }
@@ -93,6 +97,8 @@ class SharedTree : public base::RefCounted<SharedTree> {
   // Takes in `other`'s pages, after this tree's own in each place, or before
   // them with `other_first`.
   void Merge(SharedTree& other, bool other_first);
+  // Gives each task that `names` has the name it says.
+  void RenameTasks(const std::map<std::string, std::string>& names);
 
   // Brings every other window up to date with the tree once it has changed,
   // unless a drag is under way: Chromium ends a drag when a tab strip gains
@@ -120,6 +126,11 @@ class SharedTree : public base::RefCounted<SharedTree> {
   static std::unique_ptr<content::WebContents> MakeCopy(
       content::WebContents* live);
   static bool IsCopy(content::WebContents* page);
+  // `page` without its renderer, as a hidden workspace keeps it: a copy, or
+  // with one list, a page that loads once it shows. And whether `page` is one.
+  static std::unique_ptr<content::WebContents> Unloaded(
+      content::WebContents* page);
+  static bool IsUnloaded(content::WebContents* page);
   // Page `id` in a window but `except`: its live page where one holds it.
   content::WebContents* PageOf(const PageId& id,
                                const TabOrganizationController* except) const;
@@ -135,6 +146,8 @@ class SharedTree : public base::RefCounted<SharedTree> {
   void ScheduleRefresh(const PageId& id);
   // Page `id`'s picture as it last left a window, empty if there is none.
   gfx::ImageSkia PictureOf(const PageId& id) const;
+  // Keeps a picture of page `id` as `page` shows it now.
+  void KeepPicture(const PageId& id, content::WebContents* page);
 
   // Before `from` closes, another window on the workspace takes each live
   // page `from` holds, so closing it closes no page.
@@ -190,6 +203,9 @@ class SharedTree : public base::RefCounted<SharedTree> {
   // The workspace this tree is listed under, empty for a window's own.
   std::string workspace_;
   PageTree tree_;
+  std::map<tabs::TabHandle, PageId> ids_;
+  std::map<tab_groups::TabGroupId, std::string> keys_;
+  std::set<PageId> stand_ins_;
   std::set<PageId> collapsed_;
   std::map<PageId, std::string> kept_;
   std::map<PageId, PageId> held_;

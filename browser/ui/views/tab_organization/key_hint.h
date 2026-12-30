@@ -7,6 +7,7 @@
 
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
+#include "base/memory/weak_ptr.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_interface.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -68,6 +69,8 @@ class KeyHint : public views::View {
   void SetFaded(bool faded);
 
   const tabs::TabHandle tab_;
+  // The window the row is in.
+  base::WeakPtr<BrowserWindowInterface> window_;
   // The row deletes its close button before this hint.
   views::ViewTracker close_;
   const base::RepeatingClosure update_colors_;

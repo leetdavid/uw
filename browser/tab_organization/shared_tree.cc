@@ -36,8 +36,6 @@
 
 namespace uw {
 
-BASE_FEATURE(kUwSharedTabs, base::FEATURE_ENABLED_BY_DEFAULT);
-
 namespace {
 
 std::map<std::string, SharedTree*>& Trees() {
@@ -225,6 +223,9 @@ void SharedTree::Merge(SharedTree& other, bool other_first) {
     }
   }
   tree_ = PageTree(std::move(pages));
+  ids_.insert(other.ids_.begin(), other.ids_.end());
+  keys_.insert(other.keys_.begin(), other.keys_.end());
+  stand_ins_.insert(other.stand_ins_.begin(), other.stand_ins_.end());
   collapsed_.insert(other.collapsed_.begin(), other.collapsed_.end());
   kept_.insert(other.kept_.begin(), other.kept_.end());
   held_.insert(other.held_.begin(), other.held_.end());
@@ -233,7 +234,34 @@ void SharedTree::Merge(SharedTree& other, bool other_first) {
   opened_.insert(other.opened_.begin(), other.opened_.end());
 }
 
+void SharedTree::RenameTasks(const std::map<std::string, std::string>& names) {
+  const auto rename = [&](std::string& task) {
+    if (const auto name = names.find(task); name != names.end()) {
+      task = name->second;
+    }
+  };
+  std::vector<Page> pages = tree_.pages();
+  for (Page& page : pages) {
+    rename(page.task);
+  }
+  tree_ = PageTree(std::move(pages));
+  for (auto& [id, task] : kept_) {
+    rename(task);
+  }
+  std::map<std::string, std::u16string> generated;
+  for (auto& [task, name] : generated_names_) {
+    std::string key = task;
+    rename(key);
+    generated.emplace(std::move(key), std::move(name));
+  }
+  generated_names_ = std::move(generated);
+}
+
 void SharedTree::Propagate(TabOrganizationController* from) {
+  // Windows with one list have nothing to follow.
+  if (OneTabList()) {
+    return;
+  }
   // A closed page is forgotten once no window has a tab for it.
   const auto forget_closed = [this] {
     std::erase_if(closed_, [this](const PageId& id) {
@@ -355,6 +383,18 @@ bool SharedTree::IsCopy(content::WebContents* page) {
   return page && CopyMark::FromWebContents(page);
 }
 
+// static
+std::unique_ptr<content::WebContents> SharedTree::Unloaded(
+    content::WebContents* page) {
+  return OneTabList() ? CopyHistory(page, /*needs_reload=*/true)
+                      : MakeCopy(page);
+}
+
+// static
+bool SharedTree::IsUnloaded(content::WebContents* page) {
+  return OneTabList() ? page->GetController().NeedsReload() : IsCopy(page);
+}
+
 content::WebContents* SharedTree::PageOf(
     const PageId& id,
     const TabOrganizationController* except) const {
@@ -414,8 +454,7 @@ void SharedTree::BringLivePage(TabOrganizationController* window,
   if (holder) {
     tabs::TabInterface* there = holder->TabFor(id);
     content::WebContents* live = there->GetContents();
-    TakePicture(live, base::BindOnce(&SharedTree::SetPicture,
-                                     weak_factory_.GetWeakPtr(), id));
+    KeepPicture(id, live);
     window->ReplacePage(here, holder->ReplacePage(there, MakeCopy(live)));
     // A page that has not loaded since the restart, as one a hidden window
     // held, loads once it shows.
@@ -434,7 +473,7 @@ void SharedTree::BringLivePage(TabOrganizationController* window,
 }
 
 void SharedTree::ScheduleRefresh(const PageId& id) {
-  if (windows_.size() < 2 || !refreshing_.insert(id).second) {
+  if (OneTabList() || windows_.size() < 2 || !refreshing_.insert(id).second) {
     return;
   }
   base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
@@ -462,6 +501,11 @@ void SharedTree::Refresh(const PageId& id) {
 gfx::ImageSkia SharedTree::PictureOf(const PageId& id) const {
   const auto picture = pictures_.find(id);
   return picture == pictures_.end() ? gfx::ImageSkia() : picture->second;
+}
+
+void SharedTree::KeepPicture(const PageId& id, content::WebContents* page) {
+  TakePicture(page, base::BindOnce(&SharedTree::SetPicture,
+                                   weak_factory_.GetWeakPtr(), id));
 }
 
 void SharedTree::HandOver(TabOrganizationController* from) {
@@ -503,7 +547,7 @@ void SharedTree::UnloadIdlePages() {
   for (TabOrganizationController* window : windows_) {
     for (const Page& page : tree_.pages()) {
       tabs::TabInterface* tab = window->TabFor(page.id);
-      if (!tab || IsCopy(tab->GetContents())) {
+      if (!tab || IsUnloaded(tab->GetContents())) {
         continue;
       }
       // A terminal says itself whether a command runs in it. Memory Saver
@@ -522,7 +566,7 @@ void SharedTree::UnloadIdlePages() {
             },
             weak_factory_.GetWeakPtr(), page.id));
       } else {
-        window->ReplacePage(tab, MakeCopy(tab->GetContents()));
+        window->ReplacePage(tab, Unloaded(tab->GetContents()));
       }
     }
   }
@@ -541,7 +585,9 @@ void SharedTree::UnloadTerminal(const PageId& id, bool busy) {
     return;
   }
   tabs::TabInterface* tab = holder->TabFor(id);
-  holder->ReplacePage(tab, MakeCopy(tab->GetContents()));
+  if (!IsUnloaded(tab->GetContents())) {
+    holder->ReplacePage(tab, Unloaded(tab->GetContents()));
+  }
 }
 
 void SharedTree::CloseIfEmpty(bool pinned) {

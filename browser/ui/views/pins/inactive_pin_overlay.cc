@@ -42,6 +42,7 @@
 #include "uw/browser/pins/pin_pages.h"
 #include "uw/browser/pins/pin_store.h"
 #include "uw/browser/pins/pin_sync.h"
+#include "uw/browser/tab_organization/page_copy.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/ui/look/font_of_size.h"
 #include "uw/browser/ui/look/menu_card.h"
@@ -304,6 +305,14 @@ void InactivePinOverlay::OnTabStripModelChanged(
   Update();
 }
 
+void InactivePinOverlay::OnPageLeaving(TabStripModel*,
+                                       tabs::TabInterface*,
+                                       bool active) {
+  if (active) {
+    Show(true);
+  }
+}
+
 void InactivePinOverlay::OnViewBoundsChanged(views::View* observed_view) {
   if (HazeView* view = haze()) {
     view->SetBoundsRect(observed_view->bounds());
@@ -315,13 +324,19 @@ void InactivePinOverlay::OnViewIsDeleting(views::View* observed_view) {
 }
 
 void InactivePinOverlay::Update() {
-  tabs::TabInterface* tab =
+  const TabStripModel* tabs = browser_view_->browser()->tab_strip_model();
+  const tabs::TabInterface* tab = tabs->GetActiveTab();
+  Show(tab &&
+       (PinSync::IsPlaceholder(tab) || TabOrganizationController::IsCopy(tab) ||
+        !tabs->HoldsPage(tab)));
+}
+
+void InactivePinOverlay::Show(bool shown) {
+  const tabs::TabInterface* tab =
       browser_view_->browser()->tab_strip_model()->GetActiveTab();
-  const PinStore::Pin* pin =
-      PinSync::IsPlaceholder(tab) ? PinSync::PinFor(tab) : nullptr;
-  const bool copy = !pin && TabOrganizationController::IsCopy(tab);
+  const PinStore::Pin* pin = PinSync::PinFor(tab);
   ContentsContainerView* container =
-      pin || copy ? browser_view_->GetActiveContentsContainerView() : nullptr;
+      shown ? browser_view_->GetActiveContentsContainerView() : nullptr;
   HazeView* view = haze();
   if (!container) {
     if (view) {
@@ -369,13 +384,15 @@ void InactivePinOverlay::BringPageToFront() {
 }
 
 void InactivePinOverlay::BringPage() {
-  tabs::TabInterface* tab =
-      browser_view_->browser()->tab_strip_model()->GetActiveTab();
-  if (PinSync::IsPlaceholder(tab)) {
+  TabStripModel* tabs = browser_view_->browser()->tab_strip_model();
+  tabs::TabInterface* tab = tabs->GetActiveTab();
+  if (tab && !tabs->HoldsPage(tab)) {
+    SelectWithPage(tabs, tab);
+  } else if (PinSync::IsPlaceholder(tab)) {
     PinSync::BringLivePage(tab);
-  } else if (TabOrganizationController* tabs =
+  } else if (TabOrganizationController* organizer =
                  TabOrganizationController::From(browser_view_->browser())) {
-    tabs->BringLivePage(tab);
+    organizer->BringLivePage(tab);
   }
 }
 

@@ -61,6 +61,7 @@
 #include "uw/browser/ui/views/tab_organization/floating_sidebar.h"
 #include "uw/browser/ui/views/tab_organization/menu_card_row.h"
 #include "uw/browser/ui/views/tab_organization/modifier_keys.h"
+#include "uw/browser/ui/views/tab_organization/tint_style.h"
 #include "uw/browser/ui/views/tab_organization/window_commands.h"
 
 namespace uw {
@@ -707,11 +708,7 @@ SkColor ScopeColor(const views::View* view) {
 }
 
 BrowserWindowInterface* WindowOf(const views::View* view) {
-  const views::Widget* widget = view->GetWidget();
-  BrowserView* browser_view = widget
-                                  ? BrowserView::GetBrowserViewForNativeWindow(
-                                        widget->GetNativeWindow())
-                                  : nullptr;
+  BrowserView* browser_view = BrowserViewOf(view);
   return browser_view ? browser_view->browser() : nullptr;
 }
 
@@ -746,8 +743,7 @@ void KeyCard::SetDelayForTesting(base::TimeDelta delay) {
 SkColor KeyScopeTint(const views::View* row,
                      tabs::TabInterface* tab,
                      std::optional<tab_groups::TabGroupId> task) {
-  BrowserWindowInterface* window =
-      tab ? tab->GetBrowserWindowInterface() : WindowOf(row);
+  BrowserWindowInterface* window = WindowOf(row);
   const KeyScope scope = KeyCard::ShownIn(window);
   tabs::TabInterface* selected =
       window ? window->GetActiveTabInterface() : nullptr;

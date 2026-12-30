@@ -50,9 +50,9 @@ BrowserView* BrowserViewOf(const views::View* view) {
                 : nullptr;
 }
 
-TabOrganizationController* ControllerOf(tabs::TabInterface* tab) {
-  return tab ? TabOrganizationController::From(tab->GetBrowserWindowInterface())
-             : nullptr;
+TabOrganizationController* ControllerOf(const views::View* row) {
+  BrowserView* window = BrowserViewOf(row);
+  return window ? TabOrganizationController::From(window->browser()) : nullptr;
 }
 
 }  // namespace uw

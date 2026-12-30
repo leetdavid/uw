@@ -32,12 +32,15 @@
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/prefs/pref_service.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_group.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/url_constants.h"
 #include "ui/base/base_window.h"
@@ -46,6 +49,7 @@
 #include "ui/menus/simple_menu_model.h"
 #include "url/gurl.h"
 #include "uw/browser/agent/chat_tab.h"
+#include "uw/browser/pins/pin_sync.h"
 #include "uw/browser/tab_organization/ai_connection.h"
 #include "uw/browser/tab_organization/page_copy.h"
 #include "uw/browser/tab_organization/shared_tree.h"
@@ -177,6 +181,9 @@ TabOrganizationController::TabOrganizationController(
       [](TabOrganizationController* self, bool closing) {
         if (closing) {
           self->CloseUnusedBlank(/*closing=*/true);
+          if (!self->tabs_->LeadsList()) {
+            self->SaveShownTab();
+          }
         }
       },
       base::Unretained(this)));
@@ -204,6 +211,15 @@ TabOrganizationController::~TabOrganizationController() {
   if (joined_) {
     shared_->Remove(this);
   }
+}
+
+std::map<tabs::TabHandle, PageId>& TabOrganizationController::ids() const {
+  return OneTabList() ? shared_->ids() : ids_;
+}
+
+std::map<tab_groups::TabGroupId, std::string>& TabOrganizationController::keys()
+    const {
+  return OneTabList() ? shared_->keys() : keys_;
 }
 
 const PageTree& TabOrganizationController::tree() const {
@@ -249,8 +265,8 @@ std::string TabOrganizationController::TaskOf(
 
 std::string TabOrganizationController::KeyOf(
     const tab_groups::TabGroupId& group) const {
-  const auto key = keys_.find(group);
-  return key == keys_.end() ? group.ToString() : key->second;
+  const auto key = keys().find(group);
+  return key == keys().end() ? group.ToString() : key->second;
 }
 
 // static
@@ -261,11 +277,97 @@ std::string TabOrganizationController::TaskKey(
   return self ? self->KeyOf(group) : group.ToString();
 }
 
+tabs::TabInterface* TabOrganizationController::TabInListOf(
+    tabs::TabInterface* tab,
+    TabOrganizationController& other) {
+  tabs::TabInterface* there = nullptr;
+  bool comes = false;
+  if (tab->IsPinned()) {
+    there = PinSync::TabForPinOf(tab, other.window_);
+    comes =
+        there && PinSync::IsPlaceholder(there) && !PinSync::IsPlaceholder(tab);
+  } else if (const std::optional<PageId> id = IdFor(tab)) {
+    there = other.TabFor(*id);
+    const bool stands_in = there && shared_->stand_ins().erase(*id);
+    comes = there && !stands_in && other.shared_->stand_ins().erase(*id);
+  }
+  if (comes) {
+    content::WebContents* page = tab->GetContents();
+    other.ReplacePage(
+        there, ReplacePage(tab, CopyHistory(page, /*needs_reload=*/false)));
+  }
+  return there;
+}
+
+void TabOrganizationController::JoinList(scoped_refptr<SharedTree> shared) {
+  TabOrganizationController& other = *shared->windows().front();
+  tabs::TabInterface* selected = nullptr;
+  std::vector<tabs::TabInterface*> doubles;
+  // The list's name for each task of this window's that it has too. The two
+  // can differ after a restart.
+  std::map<std::string, std::string> tasks;
+  for (int i = 0; i < tabs_->count(); ++i) {
+    tabs::TabInterface* tab = tabs_->GetTabAtIndex(i);
+    if (tabs::TabInterface* there = TabInListOf(tab, other)) {
+      doubles.push_back(tab);
+      if (tab == tabs_->GetActiveTab()) {
+        selected = there;
+      }
+      if (tab->GetGroup() && there->GetGroup()) {
+        tasks.try_emplace(TaskOf(tab), other.TaskOf(there));
+      }
+    }
+  }
+  base::AutoReset<bool> guard(&applying_, true);
+  // The selected one stays until the window shows the list, since a window
+  // without a tab closes.
+  tabs::TabInterface* last = nullptr;
+  for (tabs::TabInterface* tab : doubles) {
+    ids().erase(tab->GetHandle());
+    if (tab == tabs_->GetActiveTab()) {
+      last = tab;
+    } else {
+      tabs_->DetachAndDeleteWebContentsAt(tabs_->GetIndexOfTab(tab));
+    }
+  }
+  // A task both have goes on in the list's group for it, which Apply() moves
+  // these tabs to.
+  for (const tab_groups::TabGroupId& group :
+       tabs_->group_model()->ListTabGroups()) {
+    if (tasks.contains(KeyOf(group))) {
+      keys()[group] = tab_groups::TabGroupId::GenerateNew().ToString();
+    }
+  }
+  shared_->RenameTasks(tasks);
+  shared->Merge(*shared_, /*other_first=*/GoesFirstIn(*shared));
+  shared_ = std::move(shared);
+  shared_->Add(this);
+  joined_ = true;
+  tabs_->JoinList(other.tabs_);
+  if (selected) {
+    tabs_->ActivateTabAt(tabs_->GetIndexOfTab(selected));
+  }
+  if (last) {
+    tabs_->DetachAndDeleteWebContentsAt(tabs_->GetIndexOfTab(last));
+  }
+}
+
+bool TabOrganizationController::GoesFirstIn(SharedTree& shared) const {
+  // At launch, each window joins with the tabs the session brought back, the
+  // window in front first. With one list, the window that led it has all the
+  // tabs, and another has only one, which stands in for the tab it showed.
+  return restored_ &&
+         (shared.tree().pages().size() < 2 ||
+          (shared_->tree().pages().size() > 1 &&
+           GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser() ==
+               window_));
+}
+
 void TabOrganizationController::JoinWorkspace() {
   const WorkspaceWindow* workspace = WorkspaceWindow::From(window_);
   if (joined_ || !base::FeatureList::IsEnabled(kUwSharedTabs) ||
-      tabs_->closing_all() || window_->IsDeleteScheduled() || !workspace ||
-      workspace->workspace().empty()) {
+      tabs_->closing_all() || tabs_->empty() || window_->IsDeleteScheduled() ||
+      !workspace || workspace->workspace().empty()) {
     return;
   }
   scoped_refptr<SharedTree> shared = SharedTree::For(workspace->workspace());
@@ -284,18 +386,16 @@ void TabOrganizationController::JoinWorkspace() {
       blank = only;
     }
   }
-  // At launch, each window joins with the tabs the session brought back, the
-  // window in front first.
-  shared->Merge(
-      *shared_,
-      /*other_first=*/restored_ &&
-          GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser() ==
-              window_);
-  shared_ = std::move(shared);
-  shared_->Add(this);
-  joined_ = true;
-  filling_ = true;
   unused_blank_ = blank;
+  if (OneTabList() && !shared->windows().empty()) {
+    JoinList(std::move(shared));
+  } else {
+    shared->Merge(*shared_, /*other_first=*/GoesFirstIn(*shared));
+    shared_ = std::move(shared);
+    shared_->Add(this);
+    joined_ = true;
+    filling_ = !OneTabList();
+  }
   // A window opened by moving tabs out of another, as by dragging them out,
   // puts them back in their place in the tree.
   if (opened_from_) {
@@ -322,6 +422,7 @@ void TabOrganizationController::JoinWorkspace() {
   if (tabs::TabInterface* tab = shown ? TabFor(*shown) : nullptr) {
     tabs_->ActivateTabAt(tabs_->GetIndexOfTab(tab));
   }
+  PinSync::DidJoinWorkspace(window_);
   if (blank && !WorkspaceWindow::IsHidden(window_)) {
     command_bar_requests_.Notify();
   }
@@ -383,7 +484,13 @@ std::optional<PageId> TabOrganizationController::LastShownPage() const {
 
 void TabOrganizationController::Leave() {
   shared_->Remove(this);
-  shared_ = base::MakeRefCounted<SharedTree>();
+  auto own = base::MakeRefCounted<SharedTree>();
+  // The last window of a list closes with its tabs.
+  if (shared_->windows().empty()) {
+    own->ids() = shared_->ids();
+    own->keys() = shared_->keys();
+  }
+  shared_ = std::move(own);
   joined_ = false;
   filling_ = false;
   known_.clear();
@@ -439,6 +546,12 @@ bool TabOrganizationController::IsCopy(const tabs::TabInterface* tab) {
 }
 
 void TabOrganizationController::BringLivePage(tabs::TabInterface* tab) {
+  if (OneTabList()) {
+    if (!tabs_->HoldsPage(tab)) {
+      SelectWithPage(tabs_, tab);
+    }
+    return;
+  }
   const std::optional<PageId> id = IdFor(tab);
   if (joined_ && id) {
     shared_->BringLivePage(this, *id);
@@ -447,6 +560,13 @@ void TabOrganizationController::BringLivePage(tabs::TabInterface* tab) {
 
 void TabOrganizationController::BringSelectedPage(bool chosen) {
   tabs::TabInterface* tab = tabs_->GetActiveTab();
+  if (OneTabList()) {
+    if (tab && !WorkspaceWindow::IsHidden(window_) &&
+        (chosen || !tabs_->IsShownElsewhere(tab))) {
+      BringLivePage(tab);
+    }
+    return;
+  }
   const std::optional<PageId> id = IdFor(tab);
   if (!joined_ || !id || !IsCopy(tab) || WorkspaceWindow::IsHidden(window_)) {
     return;
@@ -550,6 +670,7 @@ void TabOrganizationController::KeepBlank() {
   unused_blank_.reset();
   if (joined_) {
     shared_->PropagateAgain(this);
+    ScheduleUpdate();
   }
 }
 
@@ -633,8 +754,7 @@ TabOrganizationController* TabOrganizationController::From(
 
 TabOrganizationController* TabOrganizationController::From(
     TabStripModel* model) {
-  tabs::TabInterface* tab = model ? model->GetActiveTab() : nullptr;
-  return tab ? From(tab->GetBrowserWindowInterface()) : nullptr;
+  return model ? From(model->delegate()->GetBrowserWindowInterface()) : nullptr;
 }
 
 // static
@@ -668,7 +788,10 @@ bool TabOrganizationController::KeepsWindow(BrowserWindowInterface* window) {
   }
   self->CloseUnusedBlank(/*closing=*/true);
   if (self->shared_->windows().size() > 1) {
-    self->shared_->HandOver(self);
+    // With one list, the tab strip hands them over as the window closes.
+    if (!OneTabList()) {
+      self->shared_->HandOver(self);
+    }
     return false;
   }
   if (workspace->forgetting() || workspace->keeper() ||
@@ -791,15 +914,17 @@ content::WebContents* TabOrganizationController::RestoreTab(
     return page;
   }
   self->restored_ = true;
-  self->ids_[tab->GetHandle()] = PageId(*id);
+  self->ids()[tab->GetHandle()] = PageId(*id);
   // Each window keys its own tab group to the task it shows.
   const std::string* task = state->FindString("task");
   if (task && tab->GetGroup() && *task != tab->GetGroup()->ToString()) {
-    self->keys_.insert_or_assign(*tab->GetGroup(), *task);
+    self->keys().insert_or_assign(*tab->GetGroup(), *task);
   }
   // A copy comes back as one, so the page loads in one window only.
-  if (state->FindBool("copy").value_or(false) &&
-      base::FeatureList::IsEnabled(kUwSharedTabs)) {
+  const bool stands_in = state->FindBool("copy").value_or(false);
+  if (stands_in && OneTabList()) {
+    self->shared_->stand_ins().insert(PageId(*id));
+  } else if (stands_in && base::FeatureList::IsEnabled(kUwSharedTabs)) {
     std::unique_ptr<content::WebContents> copy = SharedTree::MakeCopy(page);
     content::WebContents* stand_in = copy.get();
     self->ReplacePage(tab, std::move(copy));
@@ -833,12 +958,12 @@ std::optional<PageId> TabOrganizationController::IdFor(
   if (!tab) {
     return std::nullopt;
   }
-  const auto it = ids_.find(tab->GetHandle());
-  return it == ids_.end() ? std::nullopt : std::make_optional(it->second);
+  const auto it = ids().find(tab->GetHandle());
+  return it == ids().end() ? std::nullopt : std::make_optional(it->second);
 }
 
 tabs::TabInterface* TabOrganizationController::TabFor(const PageId& id) const {
-  for (const auto& [handle, page] : ids_) {
+  for (const auto& [handle, page] : ids()) {
     if (page == id) {
       return handle.Get();
     }
@@ -1413,7 +1538,7 @@ void TabOrganizationController::TakeTo(
   const std::set<PageId> moving(pages.begin(), pages.end());
   // The pages take their live pages along, so no window closes one.
   for (const PageId& id : pages) {
-    if (shared_->HolderOf(id, this)) {
+    if (!OneTabList() && shared_->HolderOf(id, this)) {
       shared_->BringLivePage(this, id);
     }
   }
@@ -1439,7 +1564,7 @@ void TabOrganizationController::TakeTo(
     if (auto name = from.generated_names().extract(task)) {
       into.generated_names().insert(std::move(name));
     }
-    to->keys_[*group] = task;
+    to->keys()[*group] = task;
     to->tabs_->InsertDetachedTabGroupAt(
         tabs_->DetachTabGroupForInsertion(*group), to->EndOfTasks());
   } else {
@@ -1453,7 +1578,7 @@ void TabOrganizationController::TakeTo(
           tabs_->DetachTabAtForInsertion(tabs_->GetIndexOfTab(tab.Get())),
           AddTabTypes::ADD_NONE);
       SharedTree::Arrive(tab);
-      to->ids_[tab] = id;
+      to->ids()[tab] = id;
     }
   }
   to->Mirror({});
@@ -1611,7 +1736,10 @@ bool TabOrganizationController::IsHidden(const PageId& id) const {
 
 bool TabOrganizationController::IsHidden(const tabs::TabInterface* tab) const {
   const std::optional<PageId> id = IdFor(tab);
-  return id && IsHidden(*id) && !(joined_ && tab == tabs_->GetActiveTab());
+  if (!id || (joined_ && tab == tabs_->GetActiveTab())) {
+    return false;
+  }
+  return IsHidden(*id) || (OneTabList() && shared_->IsUnusedBlank(*id, this));
 }
 
 // static
@@ -1949,8 +2077,10 @@ void TabOrganizationController::EndTabDrag() {
 
 void TabOrganizationController::CloseIfLeft() {
   if (opened_for_.empty() ||
-      std::ranges::any_of(opened_for_,
-                          [this](const PageId& id) { return TabFor(id); })) {
+      std::ranges::any_of(opened_for_, [this](const PageId& id) {
+        const tabs::TabInterface* tab = TabFor(id);
+        return tab && tabs_->HoldsPage(tab);
+      })) {
     return;
   }
   opened_for_.clear();
@@ -2064,6 +2194,11 @@ void TabOrganizationController::OnTabStripModelChanged(
     return;
   }
   base::AutoReset<bool> observing(&observing_, true);
+  // With one list, the window that changes it brings the tree up to date for
+  // all of them, and another tab selected leaves the tree as it is.
+  const bool mirrors =
+      !OneTabList() || (!tabs_->IsFollowing() &&
+                        change.type() != TabStripModelChange::kSelectionOnly);
   // A copy the user selects shows the live page. One selected otherwise, as
   // after the selected tab closed, does so only when no shown window holds it.
   if (selection.active_tab_changed() &&
@@ -2079,7 +2214,7 @@ void TabOrganizationController::OnTabStripModelChanged(
   }
   // A tab that leaves for another window, as in a drag, takes its page along.
   bool moved_out = false;
-  if (change.type() == TabStripModelChange::kRemoved) {
+  if (mirrors && change.type() == TabStripModelChange::kRemoved) {
     for (const TabStripModelChange::RemovedTab& removed :
          change.GetRemove()->contents) {
       const std::optional<PageId> id = IdFor(removed.tab);
@@ -2087,7 +2222,7 @@ void TabOrganizationController::OnTabStripModelChanged(
       // may read its own tab for it back before it follows, as during a
       // drag, and must not bring the page back.
       if (id && removed.remove_reason == TabRemovedReason::kDeleted &&
-          joined_ && !tabs_->closing_all()) {
+          joined_ && !OneTabList() && !tabs_->closing_all()) {
         shared_->closed().insert(*id);
       }
       if (id && removed.remove_reason ==
@@ -2101,7 +2236,7 @@ void TabOrganizationController::OnTabStripModelChanged(
     }
   }
   std::set<PageId> moved;
-  if (change.type() == TabStripModelChange::kMoved) {
+  if (mirrors && change.type() == TabStripModelChange::kMoved) {
     if (dragging_ && !drag_carried_.empty()) {
       moved = drag_carried_;
     } else if (const std::optional<PageId> id = IdFor(change.GetMove()->tab)) {
@@ -2112,8 +2247,10 @@ void TabOrganizationController::OnTabStripModelChanged(
   // copies make way. Following now would close those copies first, and with
   // them a window that had no other tab, before the tabs move into it.
   base::AutoReset<bool> departing(&departing_, moved_out);
-  Mirror(moved);
-  NotifyNativeMoves(moved);
+  if (mirrors) {
+    Mirror(moved);
+    NotifyNativeMoves(moved);
+  }
   // A window opened for a tab closes once the tab moved on to another window,
   // or, during a drag, once the drag ends.
   if (moved_out && !dragging_) {
@@ -2152,12 +2289,36 @@ void TabOrganizationController::OnTabStripModelChanged(
         FROM_HERE, base::BindOnce(&TabOrganizationController::JoinWorkspace,
                                   weak_factory_.GetWeakPtr()));
   }
-  ScheduleApply();
+  if (mirrors) {
+    ScheduleApply();
+  } else {
+    ScheduleOwnUpdate();
+  }
+}
+
+void TabOrganizationController::OnPageLeaving(TabStripModel*,
+                                              tabs::TabInterface* tab,
+                                              bool active) {
+  const std::optional<PageId> id = IdFor(tab);
+  if (active && id && !tabs_->closing_all()) {
+    shared_->KeepPicture(*id, tab->GetContents());
+  }
+}
+
+void TabOrganizationController::OnListReplaced(TabStripModel*) {
+  saved_states_.clear();
+  saved_shown_ = {};
+  ScheduleOwnUpdate();
+}
+
+void TabOrganizationController::OnLeadsList(TabStripModel*) {
+  saved_states_.clear();
+  ScheduleOwnUpdate();
 }
 
 void TabOrganizationController::OnTabPinnedStateChanged(tabs::TabInterface*,
                                                         int) {
-  if (applying_) {
+  if (applying_ || tabs_->IsFollowing()) {
     return;
   }
   base::AutoReset<bool> observing(&observing_, true);
@@ -2189,6 +2350,10 @@ void TabOrganizationController::OnTabChangedAt(tabs::TabInterface* tab,
   if (joined_ && !applying_ && id && !IsCopy(tab)) {
     shared_->ScheduleRefresh(*id);
   }
+  // A new tab is saved once it has a page.
+  if (!tabs_->LeadsList() && tab == tabs_->GetActiveTab()) {
+    SaveShownTab();
+  }
 }
 
 void TabOrganizationController::TabGroupedStateChanged(
@@ -2197,7 +2362,7 @@ void TabOrganizationController::TabGroupedStateChanged(
     std::optional<tab_groups::TabGroupId>,
     tabs::TabInterface* tab,
     int) {
-  if (applying_) {
+  if (applying_ || tabs_->IsFollowing()) {
     return;
   }
   base::AutoReset<bool> observing(&observing_, true);
@@ -2215,13 +2380,14 @@ void TabOrganizationController::TabGroupedStateChanged(
 void TabOrganizationController::OnSplitTabChanged(
     const SplitTabChange& change) {
   // Once this tab strip may change again.
-  if (change.type == SplitTabChange::Type::kAdded ||
-      change.type == SplitTabChange::Type::kContentsChanged) {
+  if (!OneTabList() &&
+      (change.type == SplitTabChange::Type::kAdded ||
+       change.type == SplitTabChange::Type::kContentsChanged)) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&TabOrganizationController::EndOtherSplits,
                                   weak_factory_.GetWeakPtr(), change.split_id));
   }
-  if (applying_) {
+  if (applying_ || tabs_->IsFollowing()) {
     return;
   }
   base::AutoReset<bool> observing(&observing_, true);
@@ -2370,13 +2536,13 @@ void TabOrganizationController::Mirror(const std::set<PageId>& moved) {
   // A tab that came from another window keeps its page, and this window's
   // copy of it makes way. A window that opened with such tabs was opened for
   // them.
-  const bool opening = ids_.empty();
+  const bool opening = ids().empty();
   // The trees the tabs left, whose windows follow once the tabs are here.
   std::vector<scoped_refptr<SharedTree>> left;
   std::set<tabs::TabHandle> arrived;
   for (int i = 0; i < tabs_->count(); ++i) {
     const tabs::TabInterface* tab = tabs_->GetTabAtIndex(i);
-    if (tab->IsPinned() || ids_.contains(tab->GetHandle())) {
+    if (tab->IsPinned() || ids().contains(tab->GetHandle())) {
       continue;
     }
     std::optional<SharedTree::Transit> transit =
@@ -2387,12 +2553,12 @@ void TabOrganizationController::Mirror(const std::set<PageId>& moved) {
     if (transit->from && transit->from != shared_) {
       left.push_back(transit->from);
     }
-    for (const auto& [handle, id] : ids_) {
+    for (const auto& [handle, id] : ids()) {
       if (id == transit->page) {
         leaving_.insert(handle);
       }
     }
-    ids_[tab->GetHandle()] = transit->page;
+    ids()[tab->GetHandle()] = transit->page;
     arrived.insert(tab->GetHandle());
     shared_->closed().erase(transit->page);
     if (opening) {
@@ -2401,7 +2567,7 @@ void TabOrganizationController::Mirror(const std::set<PageId>& moved) {
     }
   }
   if (!leaving_.empty()) {
-    std::erase_if(ids_, [this](const auto& entry) {
+    std::erase_if(ids(), [this](const auto& entry) {
       return leaving_.contains(entry.first);
     });
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
@@ -2416,7 +2582,7 @@ void TabOrganizationController::Mirror(const std::set<PageId>& moved) {
       continue;
     }
     live.insert(tab->GetHandle());
-    const auto [it, added] = ids_.try_emplace(tab->GetHandle());
+    const auto [it, added] = ids().try_emplace(tab->GetHandle());
     if (added) {
       it->second = PageId(base::Uuid::GenerateRandomV4().AsLowercaseString());
       fresh_.insert(it->second);
@@ -2429,8 +2595,9 @@ void TabOrganizationController::Mirror(const std::set<PageId>& moved) {
     }
     strip.push_back({it->second, TaskOf(tab), PageId()});
   }
-  std::erase_if(
-      ids_, [&live](const auto& entry) { return !live.contains(entry.first); });
+  std::erase_if(ids(), [&live](const auto& entry) {
+    return !live.contains(entry.first);
+  });
   strip = WithPagesToCopy(std::move(strip));
   Drop drop{.collapsed = shared_->collapsed()};
   if (dragging_ && !drag_carried_.empty()) {
@@ -2544,11 +2711,11 @@ std::vector<Page> TabOrganizationController::WithPagesToCopy(
 }
 
 void TabOrganizationController::ApplyCopies() {
-  if (!joined_) {
+  if (!joined_ || OneTabList()) {
     return;
   }
   std::vector<int> gone;
-  for (const auto& [handle, id] : ids_) {
+  for (const auto& [handle, id] : ids()) {
     const tabs::TabInterface* tab = handle.Get();
     if (tab && !shared_->tree().Find(id)) {
       gone.push_back(tabs_->GetIndexOfTab(tab));
@@ -2602,7 +2769,7 @@ void TabOrganizationController::AddCopy(const PageId& id,
   tabs_->InsertWebContentsAt(tabs_->count(), std::move(copy),
                              AddTabTypes::ADD_NONE);
   if (const tabs::TabInterface* tab = tabs_->GetTabForWebContents(added)) {
-    ids_[tab->GetHandle()] = id;
+    ids()[tab->GetHandle()] = id;
   }
   // The session learns a tab's history as it loads, which a copy never does,
   // so it is told at once, or the window comes back without it.
@@ -2648,7 +2815,7 @@ void TabOrganizationController::ApplyTasks() {
       // own, keyed to the task, with the look the other window gave it. Tab
       // group ids must differ between windows.
       const tab_groups::TabGroupId group = tabs_->AddToNewGroup(indices);
-      keys_.insert_or_assign(group, task);
+      keys().insert_or_assign(group, task);
       if (const std::optional<tab_groups::TabGroupVisualData> visuals =
               shared_->VisualsOf(task, this)) {
         tabs_->ChangeTabGroupVisuals(group, *visuals, /*is_customized=*/true);
@@ -2806,14 +2973,10 @@ void TabOrganizationController::ScheduleOwnUpdate() {
 void TabOrganizationController::Update() {
   update_pending_ = false;
   if (tabs_->SupportsTabGroups()) {
-    std::erase_if(keys_, [this](const auto& entry) {
+    std::erase_if(keys(), [this](const auto& entry) {
       return !tabs_->group_model()->ContainsTabGroup(entry.first);
     });
   }
-  Profile* profile = window_->GetProfile();
-  SessionService* service = profile->IsOffTheRecord()
-                                ? nullptr
-                                : SessionServiceFactory::GetForProfile(profile);
   std::erase_if(shared_->generated_names(),
                 [this](const auto& entry) { return !GroupFor(entry.first); });
   // A restored parent keeps its collapse until its children are linked.
@@ -2831,8 +2994,22 @@ void TabOrganizationController::Update() {
   std::erase_if(shared_->held(), [this](const auto& entry) {
     return !IsHeld(entry.first) && !restored_parents_.contains(entry.first);
   });
+  if (tabs_->LeadsList()) {
+    SaveTabs();
+  } else {
+    SaveShownTab();
+  }
+  fresh_.clear();
+  changed_.Notify();
+}
+
+void TabOrganizationController::SaveTabs() {
+  Profile* profile = window_->GetProfile();
+  SessionService* service = profile->IsOffTheRecord()
+                                ? nullptr
+                                : SessionServiceFactory::GetForProfile(profile);
   std::map<SessionID, std::string> states;
-  for (const auto& [handle, id] : ids_) {
+  for (const auto& [handle, id] : ids()) {
     const Page* page = shared_->tree().Find(id);
     const tabs::TabInterface* tab = handle.Get();
     content::WebContents* contents = tab ? tab->GetContents() : nullptr;
@@ -2871,8 +3048,33 @@ void TabOrganizationController::Update() {
     }
   }
   saved_states_ = std::move(states);
-  fresh_.clear();
-  changed_.Notify();
+}
+
+void TabOrganizationController::SaveShownTab() {
+  tabs::TabInterface* tab = tabs_->GetActiveTab();
+  SessionService* service =
+      SessionServiceFactory::GetForProfile(window_->GetProfile());
+  if (!tab || !service || saved_shown_ == tab->GetHandle() ||
+      !tab->GetContents()->GetController().GetLastCommittedEntry() ||
+      tab->GetContents()
+          ->GetController()
+          .GetLastCommittedEntry()
+          ->IsInitialEntry()) {
+    return;
+  }
+  saved_shown_ = tab->GetHandle();
+  std::map<std::string, std::string> data;
+  if (tab->IsPinned()) {
+    PinSync::AddRestoreData(tab, data);
+    data[PinSync::kPlaceholderKey] = "1";
+  } else if (const std::optional<PageId> id = IdFor(tab)) {
+    data[kSessionKey] =
+        base::WriteJson(
+            base::DictValue().Set("id", id->value()).Set("copy", true))
+            .value_or(std::string());
+  }
+  service->SetStandIn(window_->GetSessionID(), tab->GetContents(),
+                      tab->IsPinned(), std::move(data));
 }
 
 }  // namespace uw

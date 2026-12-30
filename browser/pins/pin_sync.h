@@ -76,6 +76,12 @@ class PinSync : public TabStripModelObserver {
   // Moves the live pages of `window`'s pins out of it before it closes, so
   // they outlive it, unless uw is quitting. See PinPages.
   static void WillCloseWindow(BrowserWindowInterface* window);
+  // Once `window` has joined its workspace, with the list of tabs its windows
+  // may share, and with one pinned tab for each pin in it.
+  static void DidJoinWorkspace(BrowserWindowInterface* window);
+  // The pinned tab of `window` for the pin `tab` shows, or null.
+  static tabs::TabInterface* TabForPinOf(const tabs::TabInterface* tab,
+                                         BrowserWindowInterface* window);
   // Whether `tab` holds a placeholder for a pin whose live page is elsewhere.
   static bool IsPlaceholder(const tabs::TabInterface* tab);
   // Moves the live page of the pin whose placeholder `tab` holds into it.
@@ -96,6 +102,10 @@ class PinSync : public TabStripModelObserver {
   void OnTabPinnedStateChanged(tabs::TabInterface* tab, int index) override;
   void OnTabChangedAt(tabs::TabInterface* tab,
                       TabChangeType change_type) override;
+  void OnPageLeaving(TabStripModel* model,
+                     tabs::TabInterface* tab,
+                     bool active) override;
+  void OnLeadsList(TabStripModel* model) override;
 
  private:
   void ScheduleApply();
@@ -121,9 +131,10 @@ class PinSync : public TabStripModelObserver {
   void UnpinPlaceholder(base::WeakPtr<tabs::TabInterface> tab,
                         const std::string& id,
                         bool elsewhere);
-  // The other windows' PinSyncs of this profile.
+  // The PinSyncs of this profile's windows that do not share this one's tabs.
   std::vector<PinSync*> Others() const;
-  // This window's tab holding pin `id`'s live page, or -1.
+  // This window's tab holding pin `id`'s live page, or -1. With one list of
+  // tabs, only the window that has the page counts.
   int IndexOfLivePage(std::string_view id) const;
   // The window of this profile besides this one holding pin `id`'s live page,
   // or null.
@@ -150,6 +161,8 @@ class PinSync : public TabStripModelObserver {
   base::CallbackListSubscription reveal_subscription_;
   // Pins whose placeholders wait for a refresh.
   std::set<std::string> refreshing_;
+  // Set once the window has joined its workspace.
+  bool joined_ = false;
   // Set while this class changes the tab strip, so its own changes are not
   // taken for the user's.
   bool applying_ = false;

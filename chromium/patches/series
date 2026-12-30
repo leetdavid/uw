@@ -35,3 +35,4 @@ uw-nested-loop-wakes-below.patch
 uw-history-reply-on-close.patch
 uw-ctrl-alt-keys.patch
 uw-load-keys-at-startup.patch
+uw-shared-list.patch

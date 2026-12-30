@@ -79,6 +79,17 @@ std::unique_ptr<content::WebContents> SwapPage(
   return replaced;
 }
 
+void SelectWithPage(TabStripModel* tabs, tabs::TabInterface* tab) {
+  const int index = tabs->GetIndexOfTab(tab);
+  if (tab != tabs->GetActiveTab()) {
+    tabs->ActivateTabAt(index);
+  }
+  // Selected again, the tab brings its page.
+  if (!tabs->HoldsPage(tab)) {
+    tabs->ActivateTabAt(index);
+  }
+}
+
 bool SameHistory(content::WebContents* a, content::WebContents* b) {
   content::NavigationController& one = a->GetController();
   content::NavigationController& two = b->GetController();

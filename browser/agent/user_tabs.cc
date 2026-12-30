@@ -29,6 +29,7 @@
 #include "uw/browser/agent/run_window_mark.h"
 #include "uw/browser/pins/pin_store.h"
 #include "uw/browser/pins/pin_sync.h"
+#include "uw/browser/tab_organization/page_copy.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/terminal/terminal_shell.h"
 #include "uw/browser/workspaces/workspace_list.h"
@@ -545,11 +546,8 @@ void ShowIn(const PageId& id, bool forward, BrowserWindowInterface* window) {
   if (!tab) {
     return;
   }
-  TabStripModel* model = window->GetTabStripModel();
-  model->ActivateTabAt(model->GetIndexOfTab(tab));
-  if (TabOrganizationController::IsCopy(tab)) {
-    tree->BringLivePage(tab);
-  }
+  SelectWithPage(window->GetTabStripModel(), tab);
+  tree->BringLivePage(tab);
   if (forward) {
     window->GetWindow()->Show();
     window->GetWindow()->Activate();
@@ -577,7 +575,7 @@ base::DictValue Select(Profile* profile,
       tabs::TabInterface* each = model->GetTabAtIndex(i);
       const PinStore::Pin* pin = PinSync::PinFor(each);
       if (pin && pin->id == tab.listed.id) {
-        model->ActivateTabAt(i);
+        SelectWithPage(model, each);
         if (PinSync::IsPlaceholder(each)) {
           PinSync::BringLivePage(each);
         }

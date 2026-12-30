@@ -10,6 +10,7 @@
 
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -56,16 +57,26 @@ constexpr char16_t kOptionClick[] = u"Alt-click";
 // Set on a part of a row that has a layer only to fade it.
 DEFINE_UI_CLASS_PROPERTY_KEY(bool, kFadeLayerKey, false)
 
+// A window's row for a tab. Windows on one workspace each have one.
+struct TabRow {
+  tabs::TabHandle tab;
+  base::WeakPtr<BrowserWindowInterface> window;
+
+  bool operator==(const TabRow& other) const {
+    return tab == other.tab && window.get() == other.window.get();
+  }
+};
+
 // The tab row under the pointer, in whichever window, and whether the
 // pointer is on its close button.
 struct Pointer {
-  tabs::TabHandle tab;
+  TabRow row;
   bool on_close = false;
 };
 
 Pointer& Hovered() {
-  static Pointer pointer;
-  return pointer;
+  static base::NoDestructor<Pointer> pointer;
+  return *pointer;
 }
 
 // The task SetTaskCloseHint draws, by its window's session, for the pointer
@@ -81,9 +92,9 @@ TaskHint& TaskHintFor(bool asking) {
 }
 
 // The parent an Option-drag moves alone, until the drop.
-tabs::TabHandle& DraggedAlone() {
-  static tabs::TabHandle tab;
-  return tab;
+TabRow& DraggedAlone() {
+  static base::NoDestructor<TabRow> row;
+  return *row;
 }
 
 // Every row checks again whenever the pointer moves between rows or the
@@ -93,8 +104,8 @@ base::RepeatingClosureList& Rows() {
   return *rows;
 }
 
-bool ClosesBranches(tabs::TabInterface* tab) {
-  return tab->GetBrowserWindowInterface()->GetProfile()->GetPrefs()->GetBoolean(
+bool ClosesBranches(const TabOrganizationController* controller) {
+  return controller->window()->GetProfile()->GetPrefs()->GetBoolean(
       kOptionClickClosesBranchPref);
 }
 
@@ -107,19 +118,20 @@ struct Hint {
 };
 
 Hint Current() {
-  tabs::TabInterface* tab = DraggedAlone().Get();
-  TabOrganizationController* controller = ControllerOf(tab);
+  TabRow row = DraggedAlone();
+  TabOrganizationController* controller =
+      TabOrganizationController::From(row.window.get());
   const bool dragged = controller && controller->dragging_alone();
   if (!dragged) {
-    DraggedAlone() = tabs::TabHandle();
+    DraggedAlone() = TabRow();
     if (!ModifierKeys::Get().option()) {
       return Hint();
     }
-    tab = Hovered().tab.Get();
-    controller = ControllerOf(tab);
+    row = Hovered().row;
+    controller = TabOrganizationController::From(row.window.get());
   }
   const std::optional<PageId> id =
-      controller ? controller->IdFor(tab) : std::nullopt;
+      controller ? controller->IdFor(row.tab.Get()) : std::nullopt;
   if (!id) {
     return Hint();
   }
@@ -130,14 +142,14 @@ Hint Current() {
   }
   if (dragged || !Hovered().on_close) {
     hint.kind = KeyHint::Shown::kStays;
-  } else if (ClosesBranches(tab) &&
+  } else if (ClosesBranches(controller) &&
              controller->CanExecute(TabOrganizationController::kCloseBranch,
                                     {*id})) {
     hint.kind = KeyHint::Shown::kCloses;
   } else {
     return Hint();
   }
-  hint.window = tab->GetBrowserWindowInterface();
+  hint.window = controller->window();
   return hint;
 }
 
@@ -175,20 +187,21 @@ void KeyHint::AddedToWidget() {
       base::BindRepeating(&KeyHint::Update, base::Unretained(this)));
   hints_ =
       Rows().Add(base::BindRepeating(&KeyHint::Update, base::Unretained(this)));
-  if (TabOrganizationController* controller = ControllerOf(tab_.Get())) {
+  if (TabOrganizationController* controller = ControllerOf(this)) {
+    window_ = controller->window()->GetWeakPtr();
     tree_ = controller->Observe(
         base::BindRepeating(&KeyHint::Update, base::Unretained(this)));
     drags_ = controller->ObserveDrags(base::BindRepeating(
         [](KeyHint* hint) {
           // The row under the pointer when an Option-drag begins is the one
           // it moves, and its branch stays faded until the drop.
-          TabOrganizationController* controller =
-              ControllerOf(hint->tab_.Get());
-          if (Hovered().tab == hint->tab_ && controller &&
+          const TabRow row{hint->tab_, hint->window_};
+          TabOrganizationController* controller = ControllerOf(hint);
+          if (Hovered().row == row && controller &&
               controller->dragging_alone()) {
-            DraggedAlone() = hint->tab_;
+            DraggedAlone() = row;
           }
-          if (Hovered().tab == hint->tab_ || DraggedAlone() == hint->tab_) {
+          if (Hovered().row == row || DraggedAlone() == row) {
             Rows().Notify();
           }
         },
@@ -202,9 +215,10 @@ void KeyHint::RemovedFromWidget() {
   hints_ = {};
   tree_ = {};
   drags_ = {};
-  if (Hovered().tab == tab_) {
+  if (Hovered().row == TabRow{tab_, window_}) {
     Hovered() = Pointer();
   }
+  window_ = nullptr;
 }
 
 views::Button* KeyHint::CloseButton() {
@@ -214,9 +228,9 @@ views::Button* KeyHint::CloseButton() {
 void KeyHint::SetRowHovered(bool hovered) {
   const views::Button* close = CloseButton();
   if (hovered) {
-    Hovered() = {tab_,
+    Hovered() = {{tab_, window_},
                  close && close->GetState() == views::Button::STATE_HOVERED};
-  } else if (Hovered().tab == tab_) {
+  } else if (Hovered().row == TabRow{tab_, window_}) {
     Hovered() = Pointer();
   } else {
     return;
@@ -229,10 +243,10 @@ void KeyHint::OnCloseState() {
   const bool on_close =
       close && (close->GetState() == views::Button::STATE_HOVERED ||
                 close->GetState() == views::Button::STATE_PRESSED);
-  if (Hovered().tab != tab_ && !on_close) {
+  if (!on_close && !(Hovered().row == TabRow{tab_, window_})) {
     return;
   }
-  Hovered() = {tab_, on_close};
+  Hovered() = {{tab_, window_}, on_close};
   Rows().Notify();
 }
 
@@ -261,7 +275,7 @@ views::View* KeyHint::GetTooltipHandlerForPoint(const gfx::Point& point) {
 
 void KeyHint::Update() {
   tabs::TabInterface* tab = tab_.Get();
-  TabOrganizationController* controller = ControllerOf(tab);
+  TabOrganizationController* controller = ControllerOf(this);
   const std::optional<PageId> id =
       controller ? controller->IdFor(tab) : std::nullopt;
   if (!id) {
@@ -270,8 +284,7 @@ void KeyHint::Update() {
   const Hint hint = Current();
   Shown shown = Shown::kNone;
   bool source = false;
-  if (hint.kind != Shown::kNone &&
-      hint.window == tab->GetBrowserWindowInterface() &&
+  if (hint.kind != Shown::kNone && hint.window == controller->window() &&
       std::ranges::contains(hint.branch, *id)) {
     source = hint.branch.front() == *id;
     shown = hint.kind == Shown::kStays && source ? Shown::kNone : hint.kind;
@@ -280,7 +293,7 @@ void KeyHint::Update() {
   // A parent's close button names Option, while the switch is on.
   std::u16string tooltip = u"Close tab";
   const size_t under = controller->tree().BranchOf(*id).size() - 1;
-  if (under > 0 && ClosesBranches(tab)) {
+  if (under > 0 && ClosesBranches(controller)) {
     tooltip = shown == Shown::kCloses
                   ? base::StrCat({u"Close this tab and ", TabsUnder(under)})
                   : base::StrCat({u"Close tab\n", kOptionClick, u" to close ",
@@ -301,7 +314,7 @@ void KeyHint::Update() {
 
   const std::optional<tab_groups::TabGroupId> task = tab->GetGroup();
   const bool in_closing_task =
-      task && IsTaskCloseHinted(tab->GetBrowserWindowInterface(), *task);
+      task && IsTaskCloseHinted(controller->window(), *task);
   if (shown == shown_ && source == source_ &&
       in_closing_task == in_closing_task_) {
     return;

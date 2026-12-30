@@ -20,6 +20,10 @@ namespace gfx {
 class ImageSkia;
 }
 
+namespace tabs {
+class TabInterface;
+}
+
 namespace uw {
 
 // A page with `page`'s history and no renderer. With `needs_reload`, it loads
@@ -41,6 +45,10 @@ std::unique_ptr<content::WebContents> SwapPage(
     TabStripModel* tabs,
     content::WebContents* old,
     std::unique_ptr<content::WebContents> page);
+
+// Selects `tab` in the window of `tabs`, and brings its page there from the
+// window that has it.
+void SelectWithPage(TabStripModel* tabs, tabs::TabInterface* tab);
 
 // Whether `a` and `b` show the same history, title, and icon.
 bool SameHistory(content::WebContents* a, content::WebContents* b);

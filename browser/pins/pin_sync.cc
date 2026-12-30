@@ -37,6 +37,7 @@
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/image/image_skia.h"
 #include "uw/browser/pins/pin_pages.h"
+#include "uw/browser/tab_organization/one_tab_list.h"
 #include "uw/browser/tab_organization/page_copy.h"
 #include "uw/browser/workspaces/workspace_window.h"
 
@@ -296,9 +297,33 @@ bool PinSync::CanClose(const tabs::TabInterface* tab) {
 // static
 void PinSync::WillCloseWindow(BrowserWindowInterface* window) {
   PinSync* sync = From(window);
-  if (sync && sync->store_ && !browser_shutdown::IsTryingToQuit()) {
+  // Windows that share its tabs keep them, live pages and all.
+  if (sync && sync->store_ && !sync->tabs_->SharesList() &&
+      !browser_shutdown::IsTryingToQuit()) {
     sync->HoldLivePages();
   }
+}
+
+// static
+void PinSync::DidJoinWorkspace(BrowserWindowInterface* window) {
+  if (PinSync* sync = From(window); sync && sync->store_) {
+    sync->joined_ = true;
+    sync->ScheduleApply();
+  }
+}
+
+// static
+tabs::TabInterface* PinSync::TabForPinOf(const tabs::TabInterface* tab,
+                                         BrowserWindowInterface* window) {
+  const PinMark* mark = MarkOf(tab->GetContents());
+  TabStripModel* tabs = window->GetTabStripModel();
+  for (int i = 0; mark && i < tabs->IndexOfFirstNonPinnedTab(); ++i) {
+    const PinMark* there = MarkOf(tabs->GetWebContentsAt(i));
+    if (there && there->id() == mark->id()) {
+      return tabs->GetTabAtIndex(i);
+    }
+  }
+  return nullptr;
 }
 
 // static
@@ -353,6 +378,10 @@ void PinSync::OnTabStripModelChanged(TabStripModel* model,
       ScheduleBring(mark->id());
     }
   }
+  // The window that changes a list it shares looks after its pins.
+  if (tabs_->IsFollowing()) {
+    return;
+  }
   switch (change.type()) {
     case TabStripModelChange::kInserted:
       if (std::ranges::any_of(
@@ -389,7 +418,7 @@ void PinSync::OnTabStripModelChanged(TabStripModel* model,
 }
 
 void PinSync::OnTabPinnedStateChanged(tabs::TabInterface* tab, int index) {
-  if (applying_) {
+  if (applying_ || tabs_->IsFollowing()) {
     return;
   }
   content::WebContents* page = tab->GetContents();
@@ -421,6 +450,21 @@ void PinSync::OnTabChangedAt(tabs::TabInterface* tab,
   }
 }
 
+void PinSync::OnPageLeaving(TabStripModel*,
+                            tabs::TabInterface* tab,
+                            bool active) {
+  content::WebContents* page = tab->GetContents();
+  const PinMark* mark = MarkOf(page);
+  if (active && mark && !mark->placeholder() && !tabs_->closing_all()) {
+    KeepPicture(page, mark->id());
+  }
+}
+
+void PinSync::OnLeadsList(TabStripModel*) {
+  saved_.clear();
+  SaveSession();
+}
+
 void PinSync::ScheduleApply() {
   if (apply_pending_) {
     return;
@@ -439,6 +483,12 @@ void PinSync::ScheduleBring(const std::string& id) {
 void PinSync::Apply() {
   apply_pending_ = false;
   if (tabs_->closing_all() || tabs_->empty()) {
+    return;
+  }
+  // The pins come with the list of tabs the window is about to join.
+  const WorkspaceWindow* workspace = WorkspaceWindow::From(window_);
+  if (OneTabList() && !joined_ && workspace &&
+      !workspace->workspace().empty()) {
     return;
   }
   base::AutoReset<bool> applying(&applying_, true);
@@ -565,11 +615,13 @@ void PinSync::Apply() {
       SwapPage(tabs_, page, MakePlaceholder(page, id));
     }
   }
-  // A window that Cmd+Shift+T brings back takes the page it gave up.
+  // A window that Cmd+Shift+T brings back takes the page it gave up. With one
+  // list, so does the next window to show the list the last one kept.
+  const bool shows_list = OneTabList() && !WorkspaceWindow::IsHidden(window_);
   for (int i = 0; i < tabs_->IndexOfFirstNonPinnedTab(); ++i) {
     content::WebContents* page = tabs_->GetWebContentsAt(i);
     const PinMark* mark = MarkOf(page);
-    if (mark && mark->placeholder() && mark->restored()) {
+    if (mark && mark->placeholder() && (mark->restored() || shows_list)) {
       if (std::unique_ptr<content::WebContents> kept =
               pages->Take(mark->id())) {
         SwapPage(tabs_, page, std::move(kept));
@@ -728,7 +780,8 @@ std::vector<PinSync*> PinSync::Others() const {
   std::vector<PinSync*> others;
   for (BrowserWindowInterface* other : GetAllBrowserWindowInterfaces()) {
     PinSync* sync = From(other);
-    if (sync && sync != this && sync->store_ == store_) {
+    if (sync && sync != this && sync->store_ == store_ &&
+        !sync->tabs_->SharesListWith(tabs_)) {
       others.push_back(sync);
     }
   }
@@ -738,7 +791,8 @@ std::vector<PinSync*> PinSync::Others() const {
 int PinSync::IndexOfLivePage(std::string_view id) const {
   for (int i = 0; i < tabs_->IndexOfFirstNonPinnedTab(); ++i) {
     const PinMark* mark = MarkOf(tabs_->GetWebContentsAt(i));
-    if (mark && mark->id() == id && !mark->placeholder()) {
+    if (mark && mark->id() == id && !mark->placeholder() &&
+        tabs_->HoldsPage(tabs_->GetTabAtIndex(i))) {
       return i;
     }
   }
@@ -815,6 +869,17 @@ void PinSync::ReportOrder() {
 }
 
 void PinSync::SaveSession() {
+  // The window that leads a list saves its tabs.
+  if (!tabs_->LeadsList()) {
+    for (BrowserWindowInterface* other : GetAllBrowserWindowInterfaces()) {
+      PinSync* sync = From(other);
+      if (sync && sync->tabs_->SharesListWith(tabs_) &&
+          sync->tabs_->LeadsList()) {
+        sync->SaveSession();
+      }
+    }
+    return;
+  }
   Profile* profile = window_->GetProfile();
   SessionService* service = SessionServiceFactory::GetForProfile(profile);
   if (!service) {

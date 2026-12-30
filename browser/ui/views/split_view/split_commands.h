@@ -3,6 +3,8 @@
 #ifndef UW_BROWSER_UI_VIEWS_SPLIT_VIEW_SPLIT_COMMANDS_H_
 #define UW_BROWSER_UI_VIEWS_SPLIT_VIEW_SPLIT_COMMANDS_H_
 
+class BrowserWindowInterface;
+
 namespace tabs {
 class TabInterface;
 }
@@ -23,8 +25,11 @@ bool CanRunSplitCommand(tabs::TabInterface* tab, int command);
 // Split Right and Split Down cut the pane of `tab` in two and select a new
 // tab in the new half: a terminal in the same folder from a terminal tab, and
 // what Cmd+T gives from any other. A maximized pane is restored first.
-// Maximize Pane selects the tab and maximizes its pane, or restores it.
-void RunSplitCommand(tabs::TabInterface* tab, int command);
+// Maximize Pane selects the tab and maximizes its pane, or restores it. It all
+// happens in `window`, or for null, in the window that has the tab's page.
+void RunSplitCommand(tabs::TabInterface* tab,
+                     int command,
+                     BrowserWindowInterface* window = nullptr);
 
 // Whether the pane of `tab` is maximized in its split.
 bool IsMaximized(const tabs::TabInterface* tab);

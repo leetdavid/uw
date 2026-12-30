@@ -46,6 +46,9 @@ class InactivePinOverlay : public TabStripModelObserver,
       TabStripModel* tab_strip_model,
       const TabStripModelChange& change,
       const TabStripSelectionChange& selection) override;
+  void OnPageLeaving(TabStripModel* model,
+                     tabs::TabInterface* tab,
+                     bool active) override;
 
   // views::ViewObserver:
   void OnViewBoundsChanged(views::View* observed_view) override;
@@ -53,6 +56,8 @@ class InactivePinOverlay : public TabStripModelObserver,
 
  private:
   void Update();
+  // Shows the view over the selected tab, or takes it away.
+  void Show(bool shown);
   void BringPage();
   void OnBecameActive(BrowserWindowInterface* window);
   // Brings the live page while the window is the one in front.

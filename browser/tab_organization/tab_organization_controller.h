@@ -402,12 +402,30 @@ class TabOrganizationController : public TabStripModelObserver,
   void EndOtherSplits(split_tabs::SplitTabId split);
   void OnTabChangedAt(tabs::TabInterface* tab,
                       TabChangeType change_type) override;
+  void OnPageLeaving(TabStripModel* model,
+                     tabs::TabInterface* tab,
+                     bool active) override;
+  void OnListReplaced(TabStripModel* model) override;
+  void OnLeadsList(TabStripModel* model) override;
 
+  // The page each tab shows, and the key of each task another window made:
+  // the tree's with one list, and otherwise this window's own.
+  std::map<tabs::TabHandle, PageId>& ids() const;
+  std::map<tab_groups::TabGroupId, std::string>& keys() const;
   // The tree's key for the task `tab` is in, empty for the Scratchpad.
   std::string TaskOf(const tabs::TabInterface* tab) const;
   // Joins the tree of the window's workspace once the window has a tab, with
   // shared tabs on.
   void JoinWorkspace();
+  // Joins `shared`, whose windows have a list of tabs already, with this
+  // window's own tabs. One whose page the list has gives way to the list's.
+  void JoinList(scoped_refptr<SharedTree> shared);
+  // Whether the window's tabs come before the ones `shared` already has.
+  bool GoesFirstIn(SharedTree& shared) const;
+  // The tab in the list of `other` that shows the page or pin `tab` does, now
+  // with that page if it only stood in for it. Null when there is none.
+  tabs::TabInterface* TabInListOf(tabs::TabInterface* tab,
+                                  TabOrganizationController& other);
   // The page that the most recently used other window on the workspace shows.
   std::optional<PageId> LastShownPage() const;
   // Leaves the workspace's tree as the window closes, so closing it closes no
@@ -530,14 +548,19 @@ class TabOrganizationController : public TabStripModelObserver,
   void ScheduleUpdate();
   void ScheduleOwnUpdate();
   void Update();
+  // Saves what the session needs to bring the tabs back as they are, or, for
+  // a window that follows another's list, the tab it shows.
+  void SaveTabs();
+  void SaveShownTab();
 
   const raw_ptr<BrowserWindowInterface> window_;
   const raw_ptr<TabStripModel> tabs_;
   scoped_refptr<SharedTree> shared_;
   bool joined_ = false;
   // This window's tab groups for tasks another window made, each with the
-  // task's key in the tree. A group missing here is keyed by its own id.
-  std::map<tab_groups::TabGroupId, std::string> keys_;
+  // task's key in the tree. A group missing here is keyed by its own id. With
+  // one list, the tree has them, as it does `ids_`.
+  mutable std::map<tab_groups::TabGroupId, std::string> keys_;
   base::CallbackListSubscription reveals_;
   base::CallbackListSubscription closing_all_;
   base::CallbackListSubscription did_close_;
@@ -558,7 +581,7 @@ class TabOrganizationController : public TabStripModelObserver,
   std::optional<PageId> unused_blank_;
   // Other windows' unused blank tabs, which this window shows no tab for.
   std::set<PageId> left_out_;
-  std::map<tabs::TabHandle, PageId> ids_;
+  mutable std::map<tabs::TabHandle, PageId> ids_;
   // Set while the window fills in after it joined, with the pages it has had
   // a tab for since. A page in the tree it does not know is one still to
   // copy.
@@ -577,6 +600,8 @@ class TabOrganizationController : public TabStripModelObserver,
   // What the session last saved for each tab. A tab whose page is replaced,
   // as when a live page moves, has a new session id and saves again.
   std::map<SessionID, std::string> saved_states_;
+  // The tab SaveShownTab last saved.
+  tabs::TabHandle saved_shown_;
   // Set once the session brings back one of the window's tabs.
   bool restored_ = false;
   // Pages first seen since the last update. Chromium groups a new tab as it

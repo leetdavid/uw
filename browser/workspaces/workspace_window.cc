@@ -50,6 +50,7 @@
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
 #include "uw/browser/little_window/little_window_mark.h"
+#include "uw/browser/tab_organization/page_copy.h"
 #include "uw/browser/workspaces/workspace_list.h"
 #include "uw/browser/workspaces/workspace_theme.h"
 
@@ -521,6 +522,12 @@ void WorkspaceWindow::Present(base::WeakPtr<WorkspaceWindow> shown) {
 }
 
 void WorkspaceWindow::LoadActiveTab() {
+  // Its page comes with it, unless another shown window has it.
+  TabStripModel* tabs = window_->GetTabStripModel();
+  if (tabs::TabInterface* tab = tabs->GetActiveTab();
+      tab && !tabs->HoldsPage(tab) && !tabs->IsShownElsewhere(tab)) {
+    SelectWithPage(tabs, tab);
+  }
   if (content::WebContents* active =
           window_->GetTabStripModel()->GetActiveWebContents()) {
     active->GetController().LoadIfNecessary();
@@ -543,6 +550,7 @@ void WorkspaceWindow::GoUnder(WorkspaceWindow* shown, bool page) {
   }
   SetContentsHidden(false);
   OrderBelow(shown);
+  LoadActiveTab();
   content::WebContents* active =
       window_->GetTabStripModel()->GetActiveWebContents();
   if (active && !page_drawing_) {
@@ -550,7 +558,6 @@ void WorkspaceWindow::GoUnder(WorkspaceWindow* shown, bool page) {
         gfx::Size(), /*stay_hidden=*/true, /*stay_awake=*/false,
         /*is_activity=*/false);
   }
-  LoadActiveTab();
 }
 
 void WorkspaceWindow::GoBehind() {
@@ -703,8 +710,8 @@ int WorkspaceWindow::CountTabs(std::string_view id) {
   int tabs = 0;
   for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
     const WorkspaceWindow* self = From(window);
-    if (self && self->workspace_ == id) {
-      const TabStripModel* strip = window->GetTabStripModel();
+    const TabStripModel* strip = window->GetTabStripModel();
+    if (self && self->workspace_ == id && strip->LeadsList()) {
       tabs += strip->count() - strip->IndexOfFirstNonPinnedTab();
     }
   }

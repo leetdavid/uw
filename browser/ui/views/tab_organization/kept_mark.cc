@@ -112,7 +112,7 @@ void KeptMark::OnThemeChanged() {
 }
 
 TabOrganizationController* KeptMark::Controller() const {
-  return ControllerOf(tab_.Get());
+  return ControllerOf(this);
 }
 
 void KeptMark::Refresh() {
