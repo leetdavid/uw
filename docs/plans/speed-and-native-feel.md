@@ -1,6 +1,6 @@
 # Speed and native feel
 
-Status: being scoped with the owner since 2026-12-23. The quick fixes are written and timed on [Windows](#timed-on-windows) and the [Mac](#timed-on-the-mac), per T428 on the [board](roadmap.md#board). The spike has [its results](#the-spikes-results). The owner agreed to the redesign on 2026-12-29, per [the fifth round](#agreed-on-2026-12-29-fifth-round) and T431. [The trial](#the-shared-list-trial) of clicks, drags, and closes in a shared list passed on Windows and the Mac by 2026-12-30. [The steps](#proposed-steps) wait for the owner's approval.
+Status: being scoped with the owner since 2026-12-23. The quick fixes are written and timed on [Windows](#timed-on-windows) and the [Mac](#timed-on-the-mac), per T428 on the [board](roadmap.md#board). The spike has [its results](#the-spikes-results). The owner agreed to the redesign on 2026-12-29, per [the fifth round](#agreed-on-2026-12-29-fifth-round) and T431. [The trial](#the-shared-list-trial) of clicks, drags, and closes in a shared list passed on Windows and the Mac by 2026-12-30. The owner agreed to [the steps](#the-steps) on 2026-12-31.
 
 uw should never feel slow, and its controls should respond and animate like a Mac app's. A new window should show its workspace's tabs without making a copy of each.
 
@@ -182,9 +182,9 @@ Timed with 50 tabs and the ordinary build, in the Windows VM and on the Mac mini
 - Closing a tab takes about 10 ms longer with a shared list, and keeps to its limit.
 - Two places asked a tab's window for something the row's own window should answer, and both crashed until fixed: the row's name for screen readers, and the sidebar's watch on the page shown. About 75 of Chromium's classes watch a window's tabs, and more than a dozen of them watch every window's, so more of these will turn up. The checks build found both.
 
-### Proposed steps
+### The steps
 
-Not approved yet. Each lands on `main` behind the switch `UwOneTabList`, off by default, and turning the switch on or off loses no tab.
+Agreed on 2026-12-31. [ADR 0037](../adr/0037-windows-on-a-workspace-share-chromiums-tab-list.md) has the decision behind them. Each lands on `main` behind the switch `UwOneTabList`, off by default, and turning the switch on or off loses no tab.
 
 1. Windows on a workspace share its list. This covers closing a window, pins, restarts, "Open here", and telling extensions and Chromium's tab counts about each tab once. A hidden window keeps the list of a workspace no window shows, as the last window on a workspace does today. A split view then shows in every window on its workspace, as agreed for T335. Done when uw's shared-tab tests pass with the switch on.
 2. One spare window for each open profile, with the current workspace's sidebar drawn, made again once the user pauses. Done when Cmd+N keeps to 100 ms.

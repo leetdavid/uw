@@ -4,4 +4,6 @@ A [workspace](../CONTEXT.md#language) belongs to one profile, and one profile ca
 
 Hidden windows keep their pages loaded until Chromium unloads background tabs to save memory.
 
+[ADR 0037](0037-windows-on-a-workspace-share-chromiums-tab-list.md) replaces this for workspaces on the same profile, once its switch is on by default.
+
 Considered options: one window that moves every tab out and back in on each switch (rejected: only possible within one profile, and every switch would disturb the tab tree and the organizer); one window per workspace, brought to where the user switched (rejected: it pulls that window away from wherever else it was showing); bringing the other workspace's window to the front where it is, as Chromium's profile menu does (rejected: it does not feel like one window changing).

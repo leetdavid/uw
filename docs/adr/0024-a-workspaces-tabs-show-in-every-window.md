@@ -10,4 +10,6 @@ Considered options:
 
 Consequences: Chromium gives each window its own tab list, so each window holds a copy of each tab of its workspace, most of them placeholders. Extensions, Memory Saver, tab search, and open tabs synced to other devices see those copies unless uw hides them. Arc dropped synced tabs in June 2023 because users found them confusing, and brought them back in August 2023 because users missed them.
 
+[ADR 0037](0037-windows-on-a-workspace-share-chromiums-tab-list.md) replaces the copies with one shared list, once its switch is on by default.
+
 On 2026-12-26 the owner agreed to one exception: the blank tab a new window opens with shows only in that window until it is used. Showing it in the others at once cost each of them an animation, for a tab that often goes unused.
