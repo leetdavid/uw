@@ -79,6 +79,7 @@ Decisions marked agreed in [Product](product.md) are confirmed. The rest, and th
 - [Speed and native feel plan](plans/speed-and-native-feel.md): what the overhaul covers, what is measured so far, and what comes first.
 - [Shared tabs plan](plans/shared-tabs.md): a workspace's tabs in every window on it, one live page per tab, and windows that close no tabs.
 - [Shared tabs spike](research/shared-tabs-spike.md): what copying a workspace's tabs into every window costs, and what the rest of Chromium sees.
+- [ADR 0037: windows on a workspace share Chromium's tab list](adr/0037-windows-on-a-workspace-share-chromiums-tab-list.md): why the copies go, and what it costs at each Chromium update.
 - [ADR 0024: a workspace's tabs show in every window](adr/0024-a-workspaces-tabs-show-in-every-window.md): why tabs belong to the workspace and not the window, and why each has one live page.
 - [Themes plan](plans/themes.md): an Arc-style theme of up to three colors per profile, its picker, the mode for everything but the sidebar, Brightness down to black, a toolbar in each page's color, and glass.
 - [Keyboard and mouse plan](plans/keyboard-and-mouse.md): menu bar entries and keys for every command, branch drags and collapse, mouse actions, and the sidebar as a keyboard tree.
