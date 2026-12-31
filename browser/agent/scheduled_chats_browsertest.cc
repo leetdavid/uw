@@ -794,6 +794,8 @@ IN_PROC_BROWSER_TEST_F(ScheduledChatsBrowserTest,
   ASSERT_TRUE(chat);
   EXPECT_TRUE(base::test::RunUntil(
       [&] { return chat->last > base::Time::Now() - base::Hours(1); }));
+  // It ends before the test takes the notifications away.
+  EXPECT_TRUE(base::test::RunUntil([&] { return !chats()->Running(kChat); }));
 }
 
 // A trigger runs the user's shell, here without their startup files.
