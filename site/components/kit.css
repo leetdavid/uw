@@ -289,8 +289,7 @@
   background: var(--kit-hover);
 }
 
-/* uw's squircle, fuller at the bottom. Browsers without corner-shape draw
-   round corners. */
+/* uw's squircle. Browsers without corner-shape draw round corners. */
 .kit-row,
 .kit-pill,
 .kit-split,
@@ -306,9 +305,10 @@
   .kit-split,
   .kit-top .kit-button,
   .kit-heading b {
-    border-radius: 17px;
+    border-radius: 18px;
     /* biome-ignore lint/correctness/noUnknownProperty: new in Chrome 139 */
-    corner-shape: squircle;
+    /* biome-ignore lint/correctness/noUnknownFunction: new in Chrome 139 */
+    corner-shape: superellipse(1.35);
   }
 }
 

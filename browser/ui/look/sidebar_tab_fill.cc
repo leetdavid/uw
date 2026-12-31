@@ -6,7 +6,6 @@
 #include <cmath>
 #include <iterator>
 
-#include "base/containers/span.h"
 #include "base/numerics/safe_conversions.h"
 #include "cc/paint/paint_flags.h"
 #include "cc/paint/paint_shader.h"
@@ -17,9 +16,7 @@
 #include "ui/color/color_provider.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/color_utils.h"
-#include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
-#include "ui/gfx/scoped_canvas.h"
 #include "ui/views/view.h"
 #include "uw/components/look/theme.h"
 #include "uw/components/look/tint.h"
@@ -33,48 +30,32 @@ struct Whites {
   float dark;
 };
 
-// Glass is lit from the top left, as a droplet is: clear where the light comes
-// in, with more white where it gathers, at the bottom right. All of it is
+// Glass is nearly clear, a little whiter at the top than at the bottom, and
 // brighter under the pointer.
-constexpr Whites kNearFill = {0.12f, 0.04f};
-constexpr Whites kFarFill = {0.62f, 0.17f};
-constexpr Whites kHoveredNearFill = {0.36f, 0.11f};
-constexpr Whites kHoveredFarFill = {0.80f, 0.25f};
+constexpr Whites kTopFill = {0.26f, 0.08f};
+constexpr Whites kBottomFill = {0.16f, 0.05f};
+constexpr Whites kHoveredTopFill = {0.50f, 0.16f};
+constexpr Whites kHoveredBottomFill = {0.38f, 0.11f};
 constexpr Whites kActiveFill = {0.86f, 0.14f};
 // The active tab stays this white at the clearest, so it still stands out.
-constexpr Whites kLeastActiveFill = {0.40f, 0.10f};
+constexpr Whites kLeastActiveFill = {0.46f, 0.11f};
 
-// White gathers toward the rim in strokes this wide, half of each inside the
-// shape, so it stays clear of the text.
-constexpr float kGatherWidths[] = {9.0f, 4.0f};
-constexpr Whites kGather = {0.11f, 0.03f};
+// A soft band just inside the edge, where glass bends light: strokes this wide
+// over each other, half of each inside the shape, clear of the text.
+constexpr float kBandWidths[] = {7.0f, 4.5f, 2.5f};
+constexpr Whites kBand = {0.065f, 0.023f};
 
-// The shade inside the bottom edge, from this far down.
-constexpr float kShadeWidth = 5.0f;
-constexpr float kShadeFrom = 0.6f;
-constexpr float kShadeOnLight = 0.12f;
-constexpr float kShadeOnDark = 0.25f;
-
-// The rim is white at the two lit corners. Between them it takes the theme's
-// neighbors on the color wheel, faintly, as a bubble does.
-constexpr Whites kRimNear = {0.95f, 0.55f};
-constexpr Whites kRimNearFading = {0.67f, 0.39f};
-constexpr Whites kRimFar = {0.80f, 0.32f};
-constexpr Whites kFirstRimColor = {0.44f, 0.24f};
-constexpr Whites kSecondRimColor = {0.56f, 0.33f};
-constexpr SkScalar kRimStops[] = {0.0f, 0.22f, 0.42f, 0.68f, 1.0f};
-constexpr float kRimLightness = 0.85f;
-constexpr float kRimChroma = 0.09f;
-constexpr float kRimHueTurn = 40.0f;
-
-// The gleam near the top left corner, in shares of the shape's shorter side.
-// Rows, which are more than three times as wide as tall, have none.
-constexpr Whites kGleam = {0.85f, 0.45f};
-constexpr float kGleamX = 0.29f;
-constexpr float kGleamY = 0.19f;
-constexpr float kGleamRadius = 0.16f;
-constexpr float kGleamDegrees = -32.0f;
-constexpr int kWidestWithGleam = 3;
+// The hairline around the edge. It catches the light at the top left and the
+// bottom right, and between them nearly goes, in a pale shade of the theme.
+constexpr float kHairline = 0.75f;
+constexpr SkScalar kHairlineStops[] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
+constexpr Whites kNearLight = {1.0f, 0.62f};
+constexpr Whites kNearFading = {0.62f, 0.30f};
+constexpr Whites kBetweenLights = {0.25f, 0.12f};
+constexpr Whites kFarFading = {0.42f, 0.16f};
+constexpr Whites kFarLight = {0.85f, 0.40f};
+constexpr float kPaleLightness = 0.85f;
+constexpr float kPaleChroma = 0.09f;
 
 SkColor WhiteAt(double strength) {
   return SkColorSetA(SK_ColorWHITE,
@@ -105,30 +86,14 @@ bool IsOnDark(const views::View* view) {
       view->GetColorProvider()->GetColor(ui::kColorFrameActive));
 }
 
-// A pale color `turn` degrees around the color wheel from the theme's, at
-// `strength`. White on a theme with no hue.
-SkColor4f RimColor(SkColor theme, float turn, float strength) {
-  SkColor4f color =
-      IsNeutral(theme)
-          ? SkColors::kWhite
-          : SkColor4f::FromColor(
-                ColorOf({kRimLightness, kRimChroma, OklchOf(theme).h + turn}));
+// A pale shade of `theme` at `strength`. White on a theme with no hue.
+SkColor4f PaleShade(SkColor theme, float strength) {
+  SkColor4f color = IsNeutral(theme)
+                        ? SkColors::kWhite
+                        : SkColor4f::FromColor(ColorOf(
+                              {kPaleLightness, kPaleChroma, OklchOf(theme).h}));
   color.fA = strength;
   return color;
-}
-
-// Colors whatever `flags` draws from the top left of `bounds` to its bottom
-// right, so light crosses a row as it does a tile.
-void LightAcross(cc::PaintFlags& flags,
-                 const gfx::Rect& bounds,
-                 base::span<const SkColor4f> colors,
-                 const SkScalar* stops = nullptr) {
-  const float reach = (bounds.width() + bounds.height()) / 2.0f;
-  const SkPoint ends[] = {
-      SkPoint::Make(bounds.x(), bounds.y()),
-      SkPoint::Make(bounds.x() + reach, bounds.y() + reach)};
-  flags.setShader(cc::PaintShader::MakeLinearGradient(
-      ends, colors.data(), stops, colors.size(), SkTileMode::kClamp));
 }
 
 cc::PaintFlags Stroke(float width) {
@@ -137,23 +102,6 @@ cc::PaintFlags Stroke(float width) {
   flags.setStyle(cc::PaintFlags::kStroke_Style);
   flags.setStrokeWidth(width);
   return flags;
-}
-
-void PaintGleam(gfx::Canvas* canvas, const gfx::Rect& bounds, bool dark) {
-  const float side = std::min(bounds.width(), bounds.height());
-  const float radius = side * kGleamRadius;
-  const SkColor4f colors[] = {White(kGleam, dark),
-                              SkColor4f::FromColor(WhiteAt(0))};
-  cc::PaintFlags flags;
-  flags.setAntiAlias(true);
-  flags.setShader(cc::PaintShader::MakeRadialGradient(
-      SkPoint::Make(0, 0), radius, colors, nullptr, 2, SkTileMode::kClamp));
-  gfx::ScopedCanvas scoped_canvas(canvas);
-  canvas->sk_canvas()->translate(bounds.x() + side * kGleamX,
-                                 bounds.y() + side * kGleamY);
-  canvas->sk_canvas()->rotate(kGleamDegrees);
-  canvas->sk_canvas()->scale(1, 0.5f);
-  canvas->DrawCircle(gfx::PointF(), radius, flags);
 }
 
 }  // namespace
@@ -201,36 +149,22 @@ void PaintGlassTabFill(gfx::Canvas* canvas,
     fill.setColor(WhiteAt(std::max(tint * Pick(kActiveFill, dark),
                                    Pick(kLeastActiveFill, dark))));
   } else {
+    const SkPoint down[] = {SkPoint::Make(0, bounds.y()),
+                            SkPoint::Make(0, bounds.bottom())};
     const SkColor4f colors[] = {
-        Between(kNearFill, kHoveredNearFill, hover, dark, tint),
-        Between(kFarFill, kHoveredFarFill, hover, dark, tint)};
-    LightAcross(fill, bounds, colors);
+        Between(kTopFill, kHoveredTopFill, hover, dark, tint),
+        Between(kBottomFill, kHoveredBottomFill, hover, dark, tint)};
+    fill.setShader(cc::PaintShader::MakeLinearGradient(down, colors, nullptr, 2,
+                                                       SkTileMode::kClamp));
   }
   canvas->DrawRect(bounds, fill);
 
-  for (float width : kGatherWidths) {
-    cc::PaintFlags gather = Stroke(width * scale);
-    gather.setColor(White(kGather, dark));
-    canvas->DrawPath(shape, gather);
+  for (float width : kBandWidths) {
+    cc::PaintFlags band = Stroke(width * scale);
+    band.setColor(White(kBand, dark));
+    canvas->DrawPath(shape, band);
   }
-
-  const SkColor shade = dark ? SK_ColorBLACK : kDarkTextOnTint;
-  const SkPoint down[] = {
-      SkPoint::Make(0, bounds.y() + bounds.height() * kShadeFrom),
-      SkPoint::Make(0, bounds.bottom())};
-  SkColor4f shades[] = {SkColor4f::FromColor(shade),
-                        SkColor4f::FromColor(shade)};
-  shades[0].fA = 0;
-  shades[1].fA = dark ? kShadeOnDark : kShadeOnLight;
-  cc::PaintFlags bottom = Stroke(kShadeWidth * scale);
-  bottom.setShader(cc::PaintShader::MakeLinearGradient(down, shades, nullptr, 2,
-                                                       SkTileMode::kClamp));
-  canvas->DrawPath(shape, bottom);
-
   PaintGlassEdge(canvas, tab, shape, bounds, scale);
-  if (!active && bounds.width() <= kWidestWithGleam * bounds.height()) {
-    PaintGleam(canvas, bounds, dark);
-  }
 }
 
 void PaintGlassEdge(gfx::Canvas* canvas,
@@ -241,16 +175,20 @@ void PaintGlassEdge(gfx::Canvas* canvas,
   const bool dark = IsOnDark(view);
   const SkColor theme =
       view->GetColorProvider()->GetColor(ui::kColorFrameActive);
-  const SkColor4f colors[] = {
-      White(kRimNear, dark), White(kRimNearFading, dark),
-      RimColor(theme, kRimHueTurn, Pick(kFirstRimColor, dark)),
-      RimColor(theme, -kRimHueTurn, Pick(kSecondRimColor, dark)),
-      White(kRimFar, dark)};
-  static_assert(std::size(colors) == std::size(kRimStops));
-  // Half of the stroke is outside the shape, so 1px of it shows.
-  cc::PaintFlags rim = Stroke(2 * scale);
-  LightAcross(rim, bounds, colors, kRimStops);
-  canvas->DrawPath(shape, rim);
+  const SkColor4f colors[] = {White(kNearLight, dark), White(kNearFading, dark),
+                              PaleShade(theme, Pick(kBetweenLights, dark)),
+                              White(kFarFading, dark), White(kFarLight, dark)};
+  static_assert(std::size(colors) == std::size(kHairlineStops));
+  // At 45 degrees, so the light crosses a row as it does a tile.
+  const float reach = (bounds.width() + bounds.height()) / 2.0f;
+  const SkPoint across[] = {
+      SkPoint::Make(bounds.x(), bounds.y()),
+      SkPoint::Make(bounds.x() + reach, bounds.y() + reach)};
+  // Half of the stroke is outside the shape, and is clipped off.
+  cc::PaintFlags hairline = Stroke(2 * kHairline * scale);
+  hairline.setShader(cc::PaintShader::MakeLinearGradient(
+      across, colors, kHairlineStops, std::size(colors), SkTileMode::kClamp));
+  canvas->DrawPath(shape, hairline);
 }
 
 }  // namespace uw

@@ -75,12 +75,12 @@ Implementability: **5/10**. Dropping the inset is a few lines. The window layout
 
 ## Squircles
 
-Agreed on 2026-12-31, T434, after the owner asked for tiles and tabs that are "more "round" like a water bubble", then for "a water droplet on a square, so a more whimsical squircle", "not fully round".
+Agreed on 2026-12-31, T434. The owner asked for rounder tiles and tabs, "not fully round, but squircle", and on seeing a first drawing with fuller lower corners: "squircle needs to look sleek and modern, not playful. think liquid glass".
 
 Implementability: **8/10**. One outline replaces the rounded rectangle wherever the sidebar draws one.
 
-- One shape for all of them, with Glass on or off. The lower corners are fuller than the upper ones, as in a droplet that has settled.
-- A corner takes half of the shorter side, up to 22px, so rows and tall boxes keep straight sides.
+- One shape for all of them, with Glass on or off, and all four corners the same.
+- A corner takes half of the shorter side, up to 18px, so rows and tall boxes keep straight sides.
 - The page card, menus, pop-up cards, the activity card, the docked mini player, and the address bar keep their round corners. Site icons are not cut.
 - `components/look/squircle` draws the outline. Chromium's tab clips, hover fills, and click area come from the same path. Focus rings on buttons and task rows stay rounded rectangles close to it.
 

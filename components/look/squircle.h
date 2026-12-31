@@ -8,10 +8,10 @@
 
 namespace uw {
 
-// The shape of everything the sidebar's rows, pin tiles, and buttons fill: a
-// droplet of water settled on a square, between a rounded square and a circle,
-// and fuller at the bottom than at the top. `bounds` is in pixels at `scale`.
-// A shape taller than two corners gets straight sides between them.
+// The shape of everything the sidebar's rows, pin tiles, and buttons fill:
+// between a rounded square and a circle, with sides that run into its corners
+// without a visible join, as on Apple's icons. `bounds` is in pixels at
+// `scale`. A shape larger than its corners has straight sides between them.
 SkPath Squircle(const SkRect& bounds, float scale = 1.0f);
 
 }  // namespace uw

@@ -34,8 +34,8 @@ std::unique_ptr<views::Background> CreateGlassPillBackground(GlassOf glass,
                                                              ui::ColorId color);
 
 // A card in `color` with corners of `radius`, for cards on the sidebar. With
-// glass on, the card keeps 85% of its color under glass's rim, so its text
-// still reads.
+// glass on, the card keeps 85% of its color under glass's hairline, so its
+// text still reads.
 std::unique_ptr<views::Background> CreateGlassCardBackground(GlassOf glass,
                                                              ui::ColorId color,
                                                              float radius);

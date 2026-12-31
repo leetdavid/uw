@@ -24,10 +24,15 @@ TEST(SquircleTest, IsBetweenACircleAndASquare) {
   EXPECT_TRUE(tile.contains(31.4f, 31.4f));
 }
 
-TEST(SquircleTest, IsFullerAtTheBottom) {
+TEST(SquircleTest, HasFourEvenCorners) {
   const SkPath tile = Squircle(SkRect::MakeWH(36, 36));
-  EXPECT_FALSE(tile.contains(3.6f, 3.6f));
-  EXPECT_TRUE(tile.contains(3.6f, 36 - 3.6f));
+  for (float in : {3.6f, 4.6f}) {
+    const bool inside = tile.contains(in, in);
+    EXPECT_EQ(inside, in > 4);
+    EXPECT_EQ(tile.contains(36 - in, in), inside);
+    EXPECT_EQ(tile.contains(in, 36 - in), inside);
+    EXPECT_EQ(tile.contains(36 - in, 36 - in), inside);
+  }
 }
 
 // The box around two rows keeps the corners of a tile, with straight sides.
