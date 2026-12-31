@@ -51,9 +51,9 @@ constexpr Strengths kLeastActiveFill = {0.46f, 0.11f};
 
 // The color of a tile's icon, spreading from the icon to this many of the
 // tile's heights away. Stronger under the pointer.
-constexpr Strengths kIconNear = {0.35f, 0.44f};
-constexpr Strengths kHoveredIconNear = {0.46f, 0.55f};
-constexpr Strengths kIconFar = {0.11f, 0.13f};
+constexpr Strengths kIconNear = {0.28f, 0.34f};
+constexpr Strengths kHoveredIconNear = {0.38f, 0.44f};
+constexpr Strengths kIconFar = {0.09f, 0.10f};
 constexpr float kIconReach = 0.72f;
 
 // A soft band just inside the edge, where glass bends light: strokes this wide
