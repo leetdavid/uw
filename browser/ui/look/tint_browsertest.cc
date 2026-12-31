@@ -562,6 +562,8 @@ IN_PROC_BROWSER_TEST_F(TintBrowserTest, GlassAtRestDrawsNoFrames) {
 
   ASSERT_TRUE(AddTabAtIndex(1, GURL("about:blank"), ui::PAGE_TRANSITION_TYPED));
   browser()->tab_strip_model()->SetTabPinned(0, true);
+  // Off the address bar, whose blinking cursor draws.
+  browser()->tab_strip_model()->GetActiveWebContents()->Focus();
   LastFrame last_frame;
   base::ScopedObservation<ui::Compositor, ui::CompositorObserver> watching(
       &last_frame);
