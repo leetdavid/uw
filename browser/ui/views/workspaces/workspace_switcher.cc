@@ -35,6 +35,7 @@
 #include "uw/browser/ui/glass/glass_background.h"
 #include "uw/browser/ui/look/font_of_size.h"
 #include "uw/browser/ui/look/menu_card.h"
+#include "uw/browser/ui/look/squircle_background.h"
 #include "uw/browser/ui/views/tab_organization/window_commands.h"
 #include "uw/browser/ui/views/workspaces/card_bubble.h"
 #include "uw/browser/ui/views/workspaces/workspace_cards.h"
@@ -49,7 +50,6 @@ constexpr int kIconSize = 28;
 constexpr int kDotSlot = 12;
 constexpr int kDotSize = 6;
 constexpr int kSpacing = 4;
-constexpr int kRadius = 9;
 constexpr int kEmojiSize = 15;
 constexpr int kRingWidth = 2;
 // Four icons fit between Organize and the new button.
@@ -134,17 +134,16 @@ class WorkspaceIcon : public views::Button {
     const bool hovered =
         GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
     if (glass > 0 && ((current_ && !fill_moved_) || hovered)) {
-      PaintGlassPill(canvas, this, bounds, kRadius, glass,
-                     current_ ? 0 : kHoverFill);
+      PaintGlassPill(canvas, this, bounds, glass, current_ ? 0 : kHoverFill);
     } else if (current_) {
       if (!fill_moved_) {
         flags.setColor(fill);
-        canvas->DrawRoundRect(bounds, kRadius, flags);
+        DrawSquircle(canvas, bounds, flags);
       }
     } else if (hovered) {
       flags.setColor(SkColorSetA(
           fill, static_cast<SkAlpha>(SkColorGetA(fill) * kHoverFill)));
-      canvas->DrawRoundRect(bounds, kRadius, flags);
+      DrawSquircle(canvas, bounds, flags);
     }
     if (ringed_) {
       flags.setStyle(cc::PaintFlags::kStroke_Style);
@@ -152,7 +151,7 @@ class WorkspaceIcon : public views::Button {
       flags.setColor(colors->GetColor(kColorMenuCardAccent));
       gfx::RectF ring = bounds;
       ring.Inset(kRingWidth / 2.0f);
-      canvas->DrawRoundRect(ring, kRadius - kRingWidth / 2.0f, flags);
+      DrawSquircle(canvas, ring, flags);
     }
   }
 
@@ -282,14 +281,14 @@ void WorkspaceSwitcher::OnPaint(gfx::Canvas* canvas) {
                         between(a.width(), b.width()),
                         between(a.height(), b.height()));
   if (const int glass = ElementGlassOfWindow(window_)) {
-    PaintGlassPill(canvas, this, fill, kRadius, glass, /*hover=*/0);
+    PaintGlassPill(canvas, this, fill, glass, /*hover=*/0);
     return;
   }
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
   flags.setColor(
       GetColorProvider()->GetColor(kColorNewTabButtonCRBackgroundFrameActive));
-  canvas->DrawRoundRect(fill, kRadius, flags);
+  DrawSquircle(canvas, fill, flags);
 }
 
 void WorkspaceSwitcher::ShowNewWorkspaceCard() {

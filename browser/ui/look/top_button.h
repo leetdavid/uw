@@ -18,7 +18,9 @@ namespace uw {
 // Tasks, tab search, and the Inbox. See the Doop guide uw-hidden-sidebar,
 // "Top buttons".
 inline constexpr int kTopButtonSize = 28;
-inline constexpr int kTopButtonRadius = 8;
+// The corners of a button's focus ring and click area, close to the squircle
+// its fill draws.
+inline constexpr int kTopButtonRadius = 10;
 inline constexpr int kTopButtonIconSize = 16;
 // Between Tasks, tab search, and the Inbox.
 inline constexpr int kTopButtonSpacing = 2;

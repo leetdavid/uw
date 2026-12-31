@@ -32,6 +32,7 @@
 #include "ui/views/view_utils.h"
 #include "uw/browser/tab_organization/ai_connection.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
+#include "uw/browser/ui/look/squircle_background.h"
 #include "uw/browser/ui/views/tab_organization/branch_toggle.h"
 #include "uw/browser/ui/views/tab_organization/key_card.h"
 #include "uw/browser/ui/views/tab_organization/modifier_keys.h"
@@ -45,7 +46,6 @@ constexpr SkAlpha kTintAlpha = 0x1A;
 // The rows an Option-drag leaves behind.
 constexpr float kFaded = 0.5f;
 // The corners of a row, for the key card's tint.
-constexpr float kRowRadius = 10.0f;
 
 // Option is Alt on Windows.
 #if BUILDFLAG(IS_MAC)
@@ -265,7 +265,7 @@ void KeyHint::OnPaint(gfx::Canvas* canvas) {
     cc::PaintFlags flags;
     flags.setAntiAlias(true);
     flags.setColor(tint);
-    canvas->DrawRoundRect(GetLocalBounds(), kRowRadius, flags);
+    DrawSquircle(canvas, gfx::RectF(GetLocalBounds()), flags);
   }
 }
 

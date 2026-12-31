@@ -525,7 +525,7 @@ index 17e0dba1800ebd223a67fb84c33593744d7f9745..08bf82dc98f8f769a3bd2d6e84ae5d72
      return {};
    }
 diff --git a/chrome/browser/ui/layout_constants.cc b/chrome/browser/ui/layout_constants.cc
-index a8b7ef68008b132ec786b91ddcb232c16a0c5750..542eb8b79437be476858fe676b1806af3a6821c0 100644
+index a8b7ef68008b132ec786b91ddcb232c16a0c5750..81a541f10e699cbb2a4b72f580e8427dc10e15ae 100644
 --- a/chrome/browser/ui/layout_constants.cc
 +++ b/chrome/browser/ui/layout_constants.cc
 @@ -146,15 +146,15 @@ int GetLayoutConstant(LayoutConstant constant) {
@@ -539,7 +539,7 @@ index a8b7ef68008b132ec786b91ddcb232c16a0c5750..542eb8b79437be476858fe676b1806af
 +      return 34;
      case LayoutConstant::kVerticalTabPinnedHeight:
 -      return 32;
-+      return 44;
++      return 36;
      case LayoutConstant::kVerticalTabMinWidth:
        return 32;
      case LayoutConstant::kVerticalTabStripHorizontalPadding:
@@ -549,20 +549,45 @@ index a8b7ef68008b132ec786b91ddcb232c16a0c5750..542eb8b79437be476858fe676b1806af
        return 12;
      case LayoutConstant::kVerticalTabStripCollapsedVerticalPadding:
 diff --git a/chrome/browser/ui/views/tabs/vertical_tab_style_views.cc b/chrome/browser/ui/views/tabs/vertical_tab_style_views.cc
-index cbec9de4fa9c629e50e8c13330f50ad2cca235e4..5154c35214d7ef567cab5c17d41fddd1ad0b0e8b 100644
+index cbec9de4fa9c629e50e8c13330f50ad2cca235e4..799f76dabd8c06fad93ac7774eefd5f16fbec446 100644
 --- a/chrome/browser/ui/views/tabs/vertical_tab_style_views.cc
 +++ b/chrome/browser/ui/views/tabs/vertical_tab_style_views.cc
-@@ -24,6 +24,9 @@
+@@ -24,6 +24,10 @@
  #include "ui/gfx/scoped_canvas.h"
  #include "ui/views/view_utils.h"
  #include "ui/views/widget/widget.h"
 +#include "chrome/browser/ui/views/frame/browser_view.h"
 +#include "uw/browser/ui/glass/glass.h"
 +#include "uw/browser/ui/look/sidebar_tab_fill.h"
++#include "uw/components/look/squircle.h"
  
  VerticalTabStyleViews::VerticalTabStyleViews(
      std::unique_ptr<TabStyleViewDelegate> delegate)
-@@ -138,11 +141,33 @@ void VerticalTabStyleViews::PaintTabBackgroundFill(
+@@ -48,19 +52,16 @@ GlowHoverController* VerticalTabStyleViews::GetHoverControllerForTesting() {
+ SkPath VerticalTabStyleViews::GetPath(TabStyle::PathType path_type,
+                                       float scale,
+                                       const TabPathFlags& flags) const {
+-  const SkScalar corner_radius = GetCornerRadius();
+   gfx::RectF bounds(delegate_->GetView()->GetLocalBounds());
+ 
+   if (flags.render_units == TabStyle::RenderUnits::kPixels) {
+     bounds.Scale(scale);
+   }
+-  const SkScalar scaled_corner_radius =
+-      flags.render_units == TabStyle::RenderUnits::kPixels
+-          ? corner_radius * scale
+-          : corner_radius;
+ 
+-  return SkPath::RRect(SkRRect::MakeRectXY(
+-      gfx::RectFToSkRect(bounds), scaled_corner_radius, scaled_corner_radius));
++  // uw: the sidebar's shape, in place of a rounded rectangle.
++  return uw::Squircle(
++      gfx::RectFToSkRect(bounds),
++      flags.render_units == TabStyle::RenderUnits::kPixels ? scale : 1.0f);
+ }
+ 
+ void VerticalTabStyleViews::PaintTab(gfx::Canvas* canvas) const {
+@@ -138,11 +139,33 @@ void VerticalTabStyleViews::PaintTabBackgroundFill(
  
    canvas->ClipPath(fill_path, true);
  
@@ -599,7 +624,7 @@ index cbec9de4fa9c629e50e8c13330f50ad2cca235e4..5154c35214d7ef567cab5c17d41fddd1
      canvas->DrawRect(gfx::ScaleToEnclosingRect(
                           delegate_->GetView()->GetLocalBounds(), scale),
                       flags);
-@@ -178,7 +203,7 @@ bool VerticalTabStyleViews::ShouldPaintTabBackgroundColor(
+@@ -178,7 +201,7 @@ bool VerticalTabStyleViews::ShouldPaintTabBackgroundColor(
      return true;
    }
  
@@ -609,7 +634,7 @@ index cbec9de4fa9c629e50e8c13330f50ad2cca235e4..5154c35214d7ef567cab5c17d41fddd1
  
  SkColor VerticalTabStyleViews::GetCurrentTabBackgroundColor(
 diff --git a/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
-index cfaf18f54f721f3f4bf0eb438454e3e41f963728..fc3bb26685a887557515193f4bea75eda69f9910 100644
+index cfaf18f54f721f3f4bf0eb438454e3e41f963728..c8c96cfbb0a8213e27d37c669a1d28cdc727a580 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
 @@ -9,6 +9,7 @@
@@ -620,10 +645,11 @@ index cfaf18f54f721f3f4bf0eb438454e3e41f963728..fc3bb26685a887557515193f4bea75ed
  #include "chrome/browser/ui/tabs/tab_group_data.h"
  #include "chrome/browser/ui/tabs/tab_group_theme.h"
  #include "chrome/browser/ui/tabs/tab_style.h"
-@@ -45,6 +46,10 @@
+@@ -45,6 +46,11 @@
  #include "ui/views/view.h"
  #include "ui/views/view_class_properties.h"
  #include "ui/views/widget/widget.h"
++#include "uw/browser/ui/look/squircle_background.h"
 +#include "uw/browser/ui/views/tab_organization/key_card.h"
 +#include "uw/browser/ui/views/tab_organization/mouse_actions.h"
 +#include "uw/browser/ui/views/tab_organization/name_lock.h"
@@ -631,7 +657,7 @@ index cfaf18f54f721f3f4bf0eb438454e3e41f963728..fc3bb26685a887557515193f4bea75ed
  
  namespace {
  constexpr int kGroupHeaderCornerRadius = 8;
-@@ -54,6 +59,7 @@ constexpr int kFocusRingInset = 2;
+@@ -54,6 +60,7 @@ constexpr int kFocusRingInset = 2;
  constexpr int kAttentionIndicatorWidth = 8;
  // The amount of padding between the label and any sync icon.
  constexpr int kSyncIconLabelPadding = 2;
@@ -639,7 +665,7 @@ index cfaf18f54f721f3f4bf0eb438454e3e41f963728..fc3bb26685a887557515193f4bea75ed
  
  views::ScrollView* GetScrollView(views::View* view) {
    views::View* ancestor = view;
-@@ -124,6 +130,13 @@ class TabGroupHeaderLabel : public views::Label {
+@@ -124,6 +131,13 @@ class TabGroupHeaderLabel : public views::Label {
      SetElideBehavior(gfx::FADE_TAIL);
      SetAutoColorReadabilityEnabled(false);
    }
@@ -653,7 +679,7 @@ index cfaf18f54f721f3f4bf0eb438454e3e41f963728..fc3bb26685a887557515193f4bea75ed
  };
  
  BEGIN_METADATA(TabGroupHeaderLabel)
-@@ -169,6 +182,34 @@ TabGroupHeaderView::TabGroupHeaderView(
+@@ -169,6 +183,34 @@ TabGroupHeaderView::TabGroupHeaderView(
        editor_bubble_tracker_.RegisterOnBubbleClosed(base::BindRepeating(
            &TabGroupHeaderView::OnBubbleClosed, base::Unretained(this)));
  
@@ -688,7 +714,7 @@ index cfaf18f54f721f3f4bf0eb438454e3e41f963728..fc3bb26685a887557515193f4bea75ed
    SetCrossAxisAlignment(views::LayoutAlignment::kCenter);
    SetInteriorMargin(gfx::Insets::VH(0, kGroupHeaderHorizontalInset));
    SetDefault(views::kFlexBehaviorKey,
-@@ -199,7 +240,7 @@ TabGroupHeaderView::TabGroupHeaderView(
+@@ -199,7 +241,7 @@ TabGroupHeaderView::TabGroupHeaderView(
          views::kFlexBehaviorKey,
          views::FlexSpecification(views::MinimumFlexSizeRule::kPreferred,
                                   views::MaximumFlexSizeRule::kPreferred));
@@ -697,7 +723,7 @@ index cfaf18f54f721f3f4bf0eb438454e3e41f963728..fc3bb26685a887557515193f4bea75ed
    }
  
    sync_icon_->SetProperty(views::kMarginsKey,
-@@ -265,6 +306,12 @@ gfx::Size TabGroupHeaderView::CalculatePreferredSize(
+@@ -265,6 +307,12 @@ gfx::Size TabGroupHeaderView::CalculatePreferredSize(
  }
  
  bool TabGroupHeaderView::OnKeyPressed(const ui::KeyEvent& event) {
@@ -710,7 +736,7 @@ index cfaf18f54f721f3f4bf0eb438454e3e41f963728..fc3bb26685a887557515193f4bea75ed
    if ((event.key_code() == ui::VKEY_SPACE ||
         event.key_code() == ui::VKEY_RETURN) &&
        !delegate_->IsGroupFocused()) {
-@@ -327,6 +374,11 @@ bool TabGroupHeaderView::OnMouseDragged(const ui::MouseEvent& event) {
+@@ -327,6 +375,11 @@ bool TabGroupHeaderView::OnMouseDragged(const ui::MouseEvent& event) {
  void TabGroupHeaderView::OnMouseReleased(const ui::MouseEvent& event) {
    delegate_->CancelHeaderDrag();
  
@@ -722,7 +748,7 @@ index cfaf18f54f721f3f4bf0eb438454e3e41f963728..fc3bb26685a887557515193f4bea75ed
    bool open_editor_bubble =
        event.IsRightMouseButton() && !editor_bubble_tracker_.is_open();
    bool toggle_collapse =
-@@ -338,6 +390,13 @@ void TabGroupHeaderView::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -338,6 +391,13 @@ void TabGroupHeaderView::OnMouseReleased(const ui::MouseEvent& event) {
      views::ElementTrackerViews::GetInstance()->NotifyViewActivated(
          kTabGroupHeaderElementId, this);
    }
@@ -736,7 +762,7 @@ index cfaf18f54f721f3f4bf0eb438454e3e41f963728..fc3bb26685a887557515193f4bea75ed
  }
  
  void TabGroupHeaderView::OnGestureEvent(ui::GestureEvent* event) {
-@@ -388,9 +447,13 @@ void TabGroupHeaderView::OnMouseEntered(const ui::MouseEvent& event) {
+@@ -388,9 +448,13 @@ void TabGroupHeaderView::OnMouseEntered(const ui::MouseEvent& event) {
      delegate_->HideHoverCard(TabSlotController::HoverCardUpdateType::kHover);
    }
    UpdateEditorBubbleButtonVisibility();
@@ -750,7 +776,7 @@ index cfaf18f54f721f3f4bf0eb438454e3e41f963728..fc3bb26685a887557515193f4bea75ed
  #if BUILDFLAG(IS_LINUX)
    // Bypasses the synchronous IsMouseHovered() check which can be stale on Linux
    // Wayland/X11 due to asynchronous cursor updates during mouse exit events.
-@@ -527,18 +590,26 @@ void TabGroupHeaderView::OnDataChanged(
+@@ -527,18 +591,26 @@ void TabGroupHeaderView::OnDataChanged(
          GetTabGroupTabStripColorId(tab_group_visual_data_.color(),
                                     GetWidget()->ShouldPaintAsActive()));
      SkColor foreground_color = GetForegroundColor();
@@ -779,7 +805,7 @@ index cfaf18f54f721f3f4bf0eb438454e3e41f963728..fc3bb26685a887557515193f4bea75ed
      }
      if (tab_group_visual_data_.is_collapsed() && needs_attention_) {
        attention_indicator_->SetVisible(true);
-@@ -557,16 +628,12 @@ void TabGroupHeaderView::OnDataChanged(
+@@ -557,21 +629,16 @@ void TabGroupHeaderView::OnDataChanged(
  
      // Update collapse icon.
      if (collapse_icon_) {
@@ -800,6 +826,12 @@ index cfaf18f54f721f3f4bf0eb438454e3e41f963728..fc3bb26685a887557515193f4bea75ed
      }
  
      // Update background.
+-    SetBackground(views::CreateRoundedRectBackground(background_color,
+-                                                     kGroupHeaderCornerRadius));
++    SetBackground(uw::CreateSquircleBackground(background_color));
+     UpdateAttentionState(
+         data_sharing::features::IsDataSharingFunctionalityEnabled() &&
+         tab_group_data.needs_attention);
 @@ -627,6 +694,15 @@ void TabGroupHeaderView::UpdateAttentionState(bool needs_attention) {
    UpdateAccessibleName();
  }
@@ -1477,7 +1509,7 @@ index 335b2902fd43016d45fa176e4aeec65ec87dcb64..8754f8445d3c2c6c65fa4241be386450
      id = kColorOmniboxSecurityChipDangerous;
    }
 diff --git a/chrome/browser/ui/views/tabs/common/split_tab_view.cc b/chrome/browser/ui/views/tabs/common/split_tab_view.cc
-index 440a3076e5f80c6b393dba0b311ba15ea808681e..4b3a2f667cfc6c6e763e05ce43dcaba5c871cbb5 100644
+index 440a3076e5f80c6b393dba0b311ba15ea808681e..13a0e7e6c4c58412d2e24b901217e714c7965259 100644
 --- a/chrome/browser/ui/views/tabs/common/split_tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/split_tab_view.cc
 @@ -4,6 +4,8 @@
@@ -1502,6 +1534,7 @@ index 440a3076e5f80c6b393dba0b311ba15ea808681e..4b3a2f667cfc6c6e763e05ce43dcaba5
  #include "ui/views/view_utils.h"
  #include "ui/views/widget/widget.h"
 +#include "uw/browser/ui/look/sidebar_tab_fill.h"
++#include "uw/browser/ui/look/squircle_background.h"
 +
 +namespace {
 +
@@ -1509,17 +1542,33 @@ index 440a3076e5f80c6b393dba0b311ba15ea808681e..4b3a2f667cfc6c6e763e05ce43dcaba5
 +// tile fill, so each title gets a full row.
 +constexpr int kPairInset = 2;
 +constexpr int kPairRowTrim = 2;
-+constexpr float kPairCornerRadius = 12.f;
 +constexpr SkAlpha kPairEdgeAlpha = 0x0F;
 +
 +}  // namespace
  
  SplitTabView::SplitTabView(TabCollectionNode* collection_node)
      : collection_node_(collection_node),
-@@ -110,6 +125,21 @@ void SplitTabView::OnPaint(gfx::Canvas* canvas) {
-           GetInsets().top() / 2.0;
-       canvas->DrawRoundRect(GetContentsBounds(), corner_radius, flags);
+@@ -105,11 +120,34 @@ void SplitTabView::OnPaint(gfx::Canvas* canvas) {
+       cc::PaintFlags flags;
+       flags.setAntiAlias(true);
+       flags.setColor(background_color.value());
+-      const float corner_radius =
+-          GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius) -
+-          GetInsets().top() / 2.0;
+-      canvas->DrawRoundRect(GetContentsBounds(), corner_radius, flags);
++      uw::DrawSquircle(canvas, gfx::RectF(GetContentsBounds()), flags);
      }
++    // uw: the outline follows the tile's shape, which a border cannot.
++    const bool active = !GetWidget() || GetWidget()->ShouldPaintAsActive();
++    cc::PaintFlags edge;
++    edge.setAntiAlias(true);
++    edge.setStyle(cc::PaintFlags::kStroke_Style);
++    edge.setStrokeWidth(1);
++    edge.setColor(GetColorProvider()->GetColor(
++        active ? kColorTabDividerFrameActive : kColorTabDividerFrameInactive));
++    gfx::RectF outline(GetLocalBounds());
++    outline.Inset(0.5f);
++    uw::DrawSquircle(canvas, outline, edge);
 +  } else if (const std::optional<SkColor> fill = uw::SidebarTabFill(
 +                 this, /*pinned=*/true, TabStyle::TabSelectionState::kInactive,
 +                 /*hover=*/0)) {
@@ -1527,18 +1576,35 @@ index 440a3076e5f80c6b393dba0b311ba15ea808681e..4b3a2f667cfc6c6e763e05ce43dcaba5
 +    flags.setAntiAlias(true);
 +    flags.setColor(*fill);
 +    gfx::RectF box(GetLocalBounds());
-+    canvas->DrawRoundRect(box, kPairCornerRadius, flags);
++    uw::DrawSquircle(canvas, box, flags);
 +    flags.setStyle(cc::PaintFlags::kStroke_Style);
 +    flags.setStrokeWidth(1);
 +    flags.setColor(SkColorSetA(
 +        GetColorProvider()->GetColor(kColorTabForegroundInactiveFrameActive),
 +        kPairEdgeAlpha));
 +    box.Inset(0.5f);
-+    canvas->DrawRoundRect(box, kPairCornerRadius - 0.5f, flags);
++    uw::DrawSquircle(canvas, box, flags);
    }
  
    views::View::OnPaint(canvas);
-@@ -304,12 +334,14 @@ views::ProposedLayout SplitTabView::CalculateVerticalLayout(
+@@ -201,13 +239,9 @@ void SplitTabView::OnDataChanged() {
+ 
+ void SplitTabView::UpdateBorder() {
+   if (pinned_) {
+-    const bool is_frame_active =
+-        GetWidget() ? GetWidget()->ShouldPaintAsActive() : true;
+-    SetBorder(views::CreateRoundedRectBorder(
+-        GetLayoutConstant(LayoutConstant::kVerticalTabPinnedBorderThickness),
+-        GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius),
+-        is_frame_active ? kColorTabDividerFrameActive
+-                        : kColorTabDividerFrameInactive));
++    // uw: room for the outline OnPaint draws.
++    SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
++        LayoutConstant::kVerticalTabPinnedBorderThickness))));
+   } else if (GetBorder()) {
+     SetBorder(nullptr);
+   }
+@@ -304,12 +338,14 @@ views::ProposedLayout SplitTabView::CalculateVerticalLayout(
    // Layout children in order. Children will have their preferred height and
    // fill available width. If unbounded or uncollapsed and both children fit on
    // one row they will share it, otherwise they will be stacked vertically.
@@ -1559,7 +1625,7 @@ index 440a3076e5f80c6b393dba0b311ba15ea808681e..4b3a2f667cfc6c6e763e05ce43dcaba5
      int x = 0;
      for (auto* child : children) {
        bool is_first_child = x == 0;
-@@ -333,19 +365,29 @@ views::ProposedLayout SplitTabView::CalculateVerticalLayout(
+@@ -333,19 +369,29 @@ views::ProposedLayout SplitTabView::CalculateVerticalLayout(
      }
      width = x;
    } else {

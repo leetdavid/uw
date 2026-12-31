@@ -2,6 +2,7 @@
 
 #include "uw/browser/ui/glass/glass_background.h"
 
+#include <optional>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -19,24 +20,25 @@
 #include "uw/browser/ui/glass/glass.h"
 #include "uw/browser/ui/look/menu_card.h"
 #include "uw/browser/ui/look/sidebar_tab_fill.h"
+#include "uw/components/look/squircle.h"
 
 namespace uw {
 namespace {
 
-enum class Shape { kPill, kCard };
-
 class GlassBackground : public views::Background {
  public:
-  GlassBackground(GlassOf glass, ui::ColorId color, float radius, Shape shape)
-      : glass_(std::move(glass)),
-        color_(color),
-        radius_(radius),
-        shape_(shape) {}
+  // A card has corners of `card_radius`. A pill has none, and is a squircle.
+  GlassBackground(GlassOf glass,
+                  ui::ColorId color,
+                  std::optional<float> card_radius)
+      : glass_(std::move(glass)), color_(color), card_radius_(card_radius) {}
 
   // views::Background:
   void Paint(gfx::Canvas* canvas, views::View* view) const override {
-    const SkPath outline = SkPath::RRect(
-        gfx::RectToSkRect(view->GetLocalBounds()), radius_, radius_);
+    const SkRect bounds = gfx::RectToSkRect(view->GetLocalBounds());
+    const SkPath outline =
+        card_radius_ ? SkPath::RRect(bounds, *card_radius_, *card_radius_)
+                     : Squircle(bounds);
     const SkColor color = view->GetColorProvider()->GetColor(color_);
     const int glass = glass_.Run();
     cc::PaintFlags flags;
@@ -46,9 +48,9 @@ class GlassBackground : public views::Background {
       canvas->DrawPath(outline, flags);
       return;
     }
-    if (shape_ == Shape::kPill) {
-      PaintGlassPill(canvas, view, gfx::RectF(view->GetLocalBounds()), radius_,
-                     glass, /*hover=*/0);
+    if (!card_radius_) {
+      PaintGlassPill(canvas, view, gfx::RectF(view->GetLocalBounds()), glass,
+                     /*hover=*/0);
       return;
     }
     gfx::ScopedCanvas scoped_canvas(canvas);
@@ -61,8 +63,7 @@ class GlassBackground : public views::Background {
  private:
   const GlassOf glass_;
   const ui::ColorId color_;
-  const float radius_;
-  const Shape shape_;
+  const std::optional<float> card_radius_;
 };
 
 }  // namespace
@@ -71,28 +72,25 @@ GlassOf GlassOfWindow(BrowserWindowInterface* window) {
   return base::BindRepeating(&ElementGlassOfWindow, base::Unretained(window));
 }
 
-std::unique_ptr<views::Background> CreateGlassPillBackground(GlassOf glass,
-                                                             ui::ColorId color,
-                                                             float radius) {
-  return std::make_unique<GlassBackground>(std::move(glass), color, radius,
-                                           Shape::kPill);
+std::unique_ptr<views::Background> CreateGlassPillBackground(
+    GlassOf glass,
+    ui::ColorId color) {
+  return std::make_unique<GlassBackground>(std::move(glass), color,
+                                           std::nullopt);
 }
 
 std::unique_ptr<views::Background> CreateGlassCardBackground(GlassOf glass,
                                                              ui::ColorId color,
                                                              float radius) {
-  return std::make_unique<GlassBackground>(std::move(glass), color, radius,
-                                           Shape::kCard);
+  return std::make_unique<GlassBackground>(std::move(glass), color, radius);
 }
 
 void PaintGlassPill(gfx::Canvas* canvas,
                     const views::View* view,
                     const gfx::RectF& bounds,
-                    float radius,
                     int glass,
                     double hover) {
-  const SkPath outline =
-      SkPath::RRect(gfx::RectFToSkRect(bounds), radius, radius);
+  const SkPath outline = Squircle(gfx::RectFToSkRect(bounds));
   gfx::ScopedCanvas scoped_canvas(canvas);
   canvas->ClipPath(outline, true);
   PaintGlassTabFill(canvas, view, outline, gfx::ToEnclosingRect(bounds), 1.0f,

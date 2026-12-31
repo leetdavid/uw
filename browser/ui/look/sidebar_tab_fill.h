@@ -32,11 +32,14 @@ std::optional<SkColor> SidebarTabFill(
     TabStyle::TabSelectionState selection_state,
     double hover);
 
-// Fills a pinned tab's tile, or the active tab, as glass: white that fades
-// down the tile, a lit top edge, and a faint ring. The active tab is white
-// instead. The more `glass`, from 1 to 100, the less white and the clearer the
-// glass. `shape` is the tab's outline and `bounds` its box, both in pixels at
-// `scale`.
+// Fills a pinned tab's tile, or the active tab, as glass, like a droplet of
+// water: clear toward the top left, where a gleam and the rim catch the light,
+// whiter toward the bottom right and the rim, and shaded inside the bottom
+// edge. The active tab is an even white under the same rim. The more `glass`,
+// from 1 to 100, the less white and the clearer the glass. `shape` is the tab's
+// outline, which the canvas is clipped to, and `bounds` its box, both in pixels
+// at `scale`. It is all gradients, painted once and kept until the tab changes,
+// so glass at rest costs nothing.
 void PaintGlassTabFill(gfx::Canvas* canvas,
                        const views::View* tab,
                        const SkPath& shape,
@@ -46,15 +49,14 @@ void PaintGlassTabFill(gfx::Canvas* canvas,
                        double hover,
                        int glass);
 
-// Draws glass's lit top edge and faint ring along `shape`, inside `bounds`,
-// both in pixels at `scale`. `bright` lights the edge fully, as on the active
-// tab.
+// Draws glass's rim along `shape`, inside `bounds`, both in pixels at `scale`:
+// white at the top left and the bottom right, and between them faintly in the
+// colors beside the theme's.
 void PaintGlassEdge(gfx::Canvas* canvas,
                     const views::View* view,
                     const SkPath& shape,
                     const gfx::Rect& bounds,
-                    float scale,
-                    bool bright = false);
+                    float scale);
 
 }  // namespace uw
 

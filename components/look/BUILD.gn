@@ -3,6 +3,8 @@
 source_set("look") {
   sources = [
     "remember.h",
+    "squircle.cc",
+    "squircle.h",
     "theme.cc",
     "theme.h",
     "tint.cc",
@@ -31,6 +33,7 @@ source_set("prefs") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "squircle_unittest.cc",
     "theme_unittest.cc",
     "tint_unittest.cc",
   ]

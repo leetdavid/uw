@@ -96,8 +96,7 @@ NewButton::NewButton(BrowserWindowInterface* window) : window_(window) {
   SetOrientation(views::LayoutOrientation::kHorizontal);
   SetCrossAxisAlignment(views::LayoutAlignment::kCenter);
   SetBackground(CreateGlassPillBackground(
-      GlassOfWindow(window), kColorNewTabButtonCRBackgroundFrameActive,
-      kHeight / 2.0f));
+      GlassOfWindow(window), kColorNewTabButtonCRBackgroundFrameActive));
 
   plus_ = AddChildView(Half(base::BindRepeating(
                                 [](BrowserWindowInterface* window) {

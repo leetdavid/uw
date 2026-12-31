@@ -8,10 +8,12 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/environment.h"
 #include "base/numerics/safe_conversions.h"
+#include "base/strings/strcat.h"
 #include "base/test/run_until.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
@@ -44,6 +46,7 @@
 #include "ui/color/color_provider_key.h"
 #include "ui/color/color_provider_manager.h"
 #include "ui/compositor/layer.h"
+#include "ui/gfx/color_utils.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/controls/scroll_view.h"
@@ -89,6 +92,46 @@ int Roughness(const SkBitmap& window, int x, int y) {
   }
   return most;
 }
+
+// Where the tabs of `sidebar`, rows and pin tiles, are on the screen, from the
+// top and then from the left.
+std::vector<gfx::Rect> TabsOnScreen(const views::View* sidebar) {
+  std::vector<gfx::Rect> tabs;
+  const std::function<void(const views::View*)> visit =
+      [&](const views::View* view) {
+        if (std::string_view(view->GetClassName()) == "TabView") {
+          tabs.push_back(view->GetBoundsInScreen());
+        }
+        for (const views::View* child : view->children()) {
+          visit(child);
+        }
+      };
+  visit(sidebar);
+  std::ranges::sort(tabs, {}, [](const gfx::Rect& tab) {
+    return std::pair(tab.y(), tab.x());
+  });
+  return tabs;
+}
+
+// A picture of a window, read by places on the screen.
+class WindowPicture {
+ public:
+  explicit WindowPicture(Browser* browser)
+      : window_(CaptureWindow(browser)),
+        bounds_(BrowserView::GetBrowserViewForBrowser(browser)
+                    ->GetWidget()
+                    ->GetClientAreaBoundsInScreen()) {}
+
+  SkColor At(int x, int y) const {
+    const float scale = static_cast<float>(window_.width()) / bounds_.width();
+    return window_.getColor(base::ClampRound((x - bounds_.x()) * scale),
+                            base::ClampRound((y - bounds_.y()) * scale));
+  }
+
+ private:
+  const SkBitmap window_;
+  const gfx::Rect bounds_;
+};
 
 class TintBrowserTest : public headless::HeadlessModeBrowserTest {
  protected:
@@ -418,35 +461,72 @@ IN_PROC_BROWSER_TEST_F(TintBrowserTest, SidebarTabsLetTheThemeShowThrough) {
     EXPECT_EQ(SidebarTabFill(sidebar, false, State::kActive, 1), std::nullopt);
     EXPECT_EQ(Color(kColorNewTabButtonCRBackgroundFrameActive), fill);
 
-    const SkBitmap window = CaptureWindow(browser());
-    const gfx::Rect bounds = view->GetWidget()->GetClientAreaBoundsInScreen();
-    const float scale = static_cast<float>(window.width()) / bounds.width();
-    const auto color_at = [&](int x, int y) {
-      return window.getColor(base::ClampRound((x - bounds.x()) * scale),
-                             base::ClampRound((y - bounds.y()) * scale));
-    };
-    std::vector<gfx::Rect> rows;
-    const std::function<void(const views::View*)> visit =
-        [&](const views::View* row) {
-          if (std::string_view(row->GetClassName()) == "TabView") {
-            rows.push_back(row->GetBoundsInScreen());
-          }
-          for (const views::View* child : row->children()) {
-            visit(child);
-          }
-        };
-    visit(sidebar);
+    const WindowPicture window(browser());
+    const std::vector<gfx::Rect> rows = TabsOnScreen(sidebar);
     ASSERT_EQ(rows.size(), 5u);
-    std::ranges::sort(rows, {}, &gfx::Rect::y);
     // The active tab is at the top. The four under it are at rest.
     for (size_t i = 1; i < rows.size(); ++i) {
       const int middle = rows[i].CenterPoint().y();
-      EXPECT_LE(Gap(color_at(rows[i].x() + 4, middle),
-                    color_at(rows[i].x() - 4, middle)),
+      EXPECT_LE(Gap(window.At(rows[i].x() + 4, middle),
+                    window.At(rows[i].x() - 4, middle)),
                 2)
           << "dark=" << dark << " row " << i;
     }
     SaveWindowScreenshot(browser(), dark ? "sidebar-dark" : "sidebar-light");
+  }
+}
+
+// Pin tiles and the active tab are squircles, so the theme shows in the
+// corners of their boxes, flat or as glass. As glass, their rim is lighter than
+// the theme beside it.
+IN_PROC_BROWSER_TEST_F(TintBrowserTest, PinTilesAndTheActiveTabAreSquircles) {
+  constexpr int kPins = 4;
+  constexpr int kRows = 3;
+  constexpr std::string_view kPage =
+      "data:text/html,<title>Tab</title><link rel=icon href=\"data:image/"
+      "svg%2Bxml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'>"
+      "<circle cx='8' cy='8' r='8' fill='tomato'/></svg>\">";
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL(kPage)));
+  for (int i = 1; i < kPins + kRows; ++i) {
+    ASSERT_TRUE(AddTabAtIndex(i, GURL(kPage), ui::PAGE_TRANSITION_TYPED));
+  }
+  TabStripModel* tabs = browser()->tab_strip_model();
+  for (int i = 0; i < kPins; ++i) {
+    tabs->SetTabPinned(i, true);
+  }
+  tabs->ActivateTabAt(kPins);
+  const views::View* sidebar =
+      BrowserView::GetBrowserViewForBrowser(browser())
+          ->vertical_tab_strip_region_view_for_testing();
+  Theme theme;
+  for (bool dark : {false, true}) {
+    theme.brightness = dark ? 35 : kFullBrightness;
+    for (int glass : {0, 60}) {
+      theme.glass = glass;
+      SetTheme(browser()->GetProfile(), theme);
+      const WindowPicture window(browser());
+      const std::vector<gfx::Rect> boxes = TabsOnScreen(sidebar);
+      ASSERT_EQ(boxes.size(), static_cast<size_t>(kPins + kRows));
+      // The tiles, then the active tab under them.
+      for (int i = 0; i <= kPins; ++i) {
+        SCOPED_TRACE(testing::Message()
+                     << "dark=" << dark << " glass=" << glass << " tab " << i);
+        const gfx::Rect& box = boxes[i];
+        for (int x : {box.x() + 1, box.right() - 2}) {
+          for (int y : {box.y() + 1, box.bottom() - 2}) {
+            const int beside = x < box.CenterPoint().x() ? x - 3 : x + 3;
+            EXPECT_LE(Gap(window.At(x, y), window.At(beside, y)), 4)
+                << x << ", " << y;
+          }
+        }
+        const int x = box.x() + box.height() / 2;
+        EXPECT_GT(color_utils::GetRelativeLuminance(window.At(x, box.y())),
+                  color_utils::GetRelativeLuminance(window.At(x, box.y() - 2)));
+      }
+      SaveWindowScreenshot(
+          browser(), base::StrCat({"squircles-", dark ? "dark" : "light",
+                                   glass ? "-glass" : "-flat"}));
+    }
   }
 }
 

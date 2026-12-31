@@ -10,6 +10,8 @@ source_set("look") {
     "page_color.h",
     "sidebar_tab_fill.cc",
     "sidebar_tab_fill.h",
+    "squircle_background.cc",
+    "squircle_background.h",
     "theme_colors.cc",
     "theme_colors.h",
     "tint_color_mixer.cc",

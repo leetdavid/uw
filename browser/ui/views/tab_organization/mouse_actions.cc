@@ -40,6 +40,7 @@
 #include "ui/views/controls/highlight_path_generator.h"
 #include "uw/browser/tab_organization/ai_connection.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
+#include "uw/browser/ui/look/squircle_background.h"
 #include "uw/browser/ui/views/command_bar/command_bar.h"
 #include "uw/browser/ui/views/tab_organization/key_card.h"
 #include "uw/browser/ui/views/tab_organization/key_hint.h"
@@ -53,7 +54,6 @@ constexpr int kIconSize = 16;
 // The ×, the size of a tab's.
 constexpr int kCloseIconSize = 14;
 // Chromium's task row's corners.
-constexpr int kRowRadius = 8;
 // The close color, under the rows a click on the × closes and on the × under
 // the pointer.
 constexpr SkAlpha kRowTint = 0x1A;
@@ -282,8 +282,7 @@ void TaskRowCloseButton::UpdateHint() {
 
 void TaskRowCloseButton::UpdateRow() {
   if (GetWidget()) {
-    parent()->SetBackground(
-        views::CreateRoundedRectBackground(TaskRowFill(parent()), kRowRadius));
+    parent()->SetBackground(CreateSquircleBackground(TaskRowFill(parent())));
   }
 }
 

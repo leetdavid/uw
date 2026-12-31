@@ -45,7 +45,6 @@ constexpr SkAlpha kLabelAlpha = 0x8C;
 constexpr SkAlpha kButtonAlpha = 0xC7;
 constexpr SkAlpha kGrayedAlpha = 0x52;
 constexpr int kButtonHeight = 22;
-constexpr int kButtonRadius = 7;
 constexpr int kIconSize = 12;
 constexpr int kIconGap = 4;
 
@@ -96,8 +95,7 @@ class HeadingButton : public views::LabelButton {
     SetBackground(GetState() == STATE_HOVERED || GetState() == STATE_PRESSED
                       ? CreateGlassPillBackground(
                             GlassOfView(this),
-                            kColorNewTabButtonCRBackgroundFrameActive,
-                            kButtonRadius)
+                            kColorNewTabButtonCRBackgroundFrameActive)
                       : nullptr);
   }
 

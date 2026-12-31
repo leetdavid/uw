@@ -711,7 +711,7 @@ function pause(milliseconds: number): void {
 
 const TEST_SUITES = {
   unit_tests: [
-    "PageTreeTest.*", "AiProtocolTest.*", "PlacementTest.*", "TintTest.*", "VerticalTabStripPrefsTest.*",
+    "PageTreeTest.*", "AiProtocolTest.*", "PlacementTest.*", "TintTest.*", "SquircleTest.*", "VerticalTabStripPrefsTest.*",
     "VerticalTabStripStateControllerTest.*", "ShellHostTest.*", "ShellQuoteTest.*", "ShellSessionTest.*",
     "PageTextTest.*", "AgentProtocolTest.*", "AgentContextTest.*", "SkillsTest.*", "SuggestionsTest.*", "ProvidersTest.*", "FormatsTest.*", "CatalogTest.*",
     "ConnectorConfigTest.*", "McpTest.*", "ConnectorToolsTest.*", "OAuthTest.*", "ShellEnvironmentTest.*", "ConnectorCatalogTest.*", "UsageTest.*", "ChatUsageTest.*",

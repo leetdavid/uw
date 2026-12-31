@@ -6,9 +6,11 @@
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "ui/color/color_provider.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/vector_icon_types.h"
 #include "ui/views/vector_icons.h"
 #include "ui/views/view.h"
+#include "uw/browser/ui/look/squircle_background.h"
 #include "uw/browser/ui/vector_icons/vector_icons.h"
 
 namespace uw {
@@ -46,7 +48,7 @@ void PaintTopButtonFill(gfx::Canvas* canvas, const views::View& button) {
   cc::PaintFlags fill;
   fill.setAntiAlias(true);
   fill.setColor(button.GetColorProvider()->GetColor(kColorTopButtonFill));
-  canvas->DrawRoundRect(button.GetLocalBounds(), kTopButtonRadius, fill);
+  DrawSquircle(canvas, gfx::RectF(button.GetLocalBounds()), fill);
 }
 
 }  // namespace uw

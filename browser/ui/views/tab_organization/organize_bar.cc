@@ -134,8 +134,7 @@ OrganizeBar::OrganizeBar(BrowserWindowInterface* window)
                                      kColorTabForegroundInactiveFrameActive,
                                      kOrganizeIconSize));
   button_->SetBackground(CreateGlassPillBackground(
-      GlassOfWindow(window_), kColorNewTabButtonCRBackgroundFrameActive,
-      kOrganizeHeight / 2.0f));
+      GlassOfWindow(window_), kColorNewTabButtonCRBackgroundFrameActive));
   views::InstallPillHighlightPathGenerator(button_);
   const std::u16string organize = l10n_util::GetStringUTF16(IDS_UW_ORGANIZE);
   button_->SetTooltipText(organize);
