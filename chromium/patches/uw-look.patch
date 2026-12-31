@@ -1509,7 +1509,7 @@ index 335b2902fd43016d45fa176e4aeec65ec87dcb64..8754f8445d3c2c6c65fa4241be386450
      id = kColorOmniboxSecurityChipDangerous;
    }
 diff --git a/chrome/browser/ui/views/tabs/common/split_tab_view.cc b/chrome/browser/ui/views/tabs/common/split_tab_view.cc
-index 440a3076e5f80c6b393dba0b311ba15ea808681e..13a0e7e6c4c58412d2e24b901217e714c7965259 100644
+index 440a3076e5f80c6b393dba0b311ba15ea808681e..f9bf07134dd7e85784b3478feccb87cd7c6428f4 100644
 --- a/chrome/browser/ui/views/tabs/common/split_tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/split_tab_view.cc
 @@ -4,6 +4,8 @@
@@ -1599,8 +1599,8 @@ index 440a3076e5f80c6b393dba0b311ba15ea808681e..13a0e7e6c4c58412d2e24b901217e714
 -        is_frame_active ? kColorTabDividerFrameActive
 -                        : kColorTabDividerFrameInactive));
 +    // uw: room for the outline OnPaint draws.
-+    SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
-+        LayoutConstant::kVerticalTabPinnedBorderThickness))));
++    SetBorder(views::CreateEmptyBorder(gfx::Insets(
++        GetLayoutConstant(LayoutConstant::kVerticalTabPinnedBorderThickness))));
    } else if (GetBorder()) {
      SetBorder(nullptr);
    }

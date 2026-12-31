@@ -111,8 +111,8 @@ SkColor4f RimColor(SkColor theme, float turn, float strength) {
   SkColor4f color =
       IsNeutral(theme)
           ? SkColors::kWhite
-          : SkColor4f::FromColor(ColorOf(
-                {kRimLightness, kRimChroma, OklchOf(theme).h + turn}));
+          : SkColor4f::FromColor(
+                ColorOf({kRimLightness, kRimChroma, OklchOf(theme).h + turn}));
   color.fA = strength;
   return color;
 }
@@ -223,8 +223,8 @@ void PaintGlassTabFill(gfx::Canvas* canvas,
   shades[0].fA = 0;
   shades[1].fA = dark ? kShadeOnDark : kShadeOnLight;
   cc::PaintFlags bottom = Stroke(kShadeWidth * scale);
-  bottom.setShader(cc::PaintShader::MakeLinearGradient(
-      down, shades, nullptr, 2, SkTileMode::kClamp));
+  bottom.setShader(cc::PaintShader::MakeLinearGradient(down, shades, nullptr, 2,
+                                                       SkTileMode::kClamp));
   canvas->DrawPath(shape, bottom);
 
   PaintGlassEdge(canvas, tab, shape, bounds, scale);

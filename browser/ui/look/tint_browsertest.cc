@@ -12,9 +12,13 @@
 #include <vector>
 
 #include "base/environment.h"
+#include "base/functional/callback_helpers.h"
 #include "base/numerics/safe_conversions.h"
+#include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/test/run_until.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/headless/test/headless_mode_browsertest.h"
@@ -45,6 +49,8 @@
 #include "ui/color/color_provider.h"
 #include "ui/color/color_provider_key.h"
 #include "ui/color/color_provider_manager.h"
+#include "ui/compositor/compositor.h"
+#include "ui/compositor/compositor_observer.h"
 #include "ui/compositor/layer.h"
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/geometry/point.h"
@@ -523,11 +529,48 @@ IN_PROC_BROWSER_TEST_F(TintBrowserTest, PinTilesAndTheActiveTabAreSquircles) {
         EXPECT_GT(color_utils::GetRelativeLuminance(window.At(x, box.y())),
                   color_utils::GetRelativeLuminance(window.At(x, box.y() - 2)));
       }
-      SaveWindowScreenshot(
-          browser(), base::StrCat({"squircles-", dark ? "dark" : "light",
-                                   glass ? "-glass" : "-flat"}));
+      SaveWindowScreenshot(browser(),
+                           base::StrCat({"squircles-", dark ? "dark" : "light",
+                                         glass ? "-glass" : "-flat"}));
     }
   }
+}
+
+// Glass costs no power at rest: with nothing happening, the window stops
+// drawing.
+IN_PROC_BROWSER_TEST_F(TintBrowserTest, GlassAtRestDrawsNoFrames) {
+  class LastFrame : public ui::CompositorObserver {
+   public:
+    // ui::CompositorObserver:
+    void OnCompositingDidCommit(ui::Compositor* compositor) override {
+      at_ = base::TimeTicks::Now();
+    }
+
+    base::TimeTicks at() const { return at_; }
+
+   private:
+    base::TimeTicks at_ = base::TimeTicks::Now();
+  };
+
+  ASSERT_TRUE(AddTabAtIndex(1, GURL("about:blank"), ui::PAGE_TRANSITION_TYPED));
+  browser()->tab_strip_model()->SetTabPinned(0, true);
+  LastFrame last_frame;
+  base::ScopedObservation<ui::Compositor, ui::CompositorObserver> watching(
+      &last_frame);
+  watching.Observe(BrowserView::GetBrowserViewForBrowser(browser())
+                       ->GetWidget()
+                       ->GetCompositor());
+  const base::TimeTicks before = last_frame.at();
+  Theme theme;
+  theme.glass = kFullGlass;
+  SetTheme(browser()->GetProfile(), theme);
+  // Looks again every 100 ms, since a still window wakes nothing.
+  base::RepeatingTimer look_again;
+  look_again.Start(FROM_HERE, base::Milliseconds(100), base::DoNothing());
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return last_frame.at() > before &&
+           base::TimeTicks::Now() - last_frame.at() > base::Seconds(1);
+  }));
 }
 
 // A tab list longer than the sidebar fades out at its edges, with no line

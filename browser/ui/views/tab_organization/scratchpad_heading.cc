@@ -92,11 +92,11 @@ class HeadingButton : public views::LabelButton {
 
  private:
   void UpdateFill() {
-    SetBackground(GetState() == STATE_HOVERED || GetState() == STATE_PRESSED
-                      ? CreateGlassPillBackground(
-                            GlassOfView(this),
-                            kColorNewTabButtonCRBackgroundFrameActive)
-                      : nullptr);
+    SetBackground(
+        GetState() == STATE_HOVERED || GetState() == STATE_PRESSED
+            ? CreateGlassPillBackground(
+                  GlassOfView(this), kColorNewTabButtonCRBackgroundFrameActive)
+            : nullptr);
   }
 
   const raw_ref<const gfx::VectorIcon> icon_;

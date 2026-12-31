@@ -20,8 +20,8 @@ constexpr float kMostCorner = 22.0f;
 }  // namespace
 
 SkPath Squircle(const SkRect& bounds, float scale) {
-  const float corner = std::min(
-      {bounds.width() / 2, bounds.height() / 2, kMostCorner * scale});
+  const float corner =
+      std::min({bounds.width() / 2, bounds.height() / 2, kMostCorner * scale});
   const float top = corner * (1 - kTopPull);
   const float bottom = corner * (1 - kBottomPull);
   const auto [l, t, r, b] = bounds;
