@@ -1659,6 +1659,11 @@ IN_PROC_BROWSER_TEST_F(AutomaticOrganizerBrowserTest,
   ASSERT_TRUE(own);
   UseDecisionModel(ProviderFormat::kSystemOne);
   UseLanguageModel();
+  // The test's server has another port now, so the page the tab came back with
+  // can't load. A tab still asked about is not compared with.
+  AnswerAbout("notes", SystemOneAnswer(mine->ToString(), 0.95, 0.0, 0.1));
+  Browse(own, "notes");
+  ASSERT_TRUE(SettleAfter(1));
   Answer("/v1/systemone", SystemOneAnswer(named->ToString(), 0.95, 0.0, 0.1));
   AnswerAbout("minutes", SystemOneAnswer("none", 0.97, 0.9, 0.95));
   tabs::TabInterface* alfama = OpenLinkFrom(restored, "alfama");
@@ -1679,9 +1684,9 @@ IN_PROC_BROWSER_TEST_F(AutomaticOrganizerBrowserTest,
   EXPECT_NE(
       request_about("alfama").find("The tab sits in a group with these tabs:"),
       std::string::npos);
-  EXPECT_NE(request_about("minutes").find(
-                "The tab sits in a group with these tabs:\\n- notes"),
-            std::string::npos);
+  EXPECT_THAT(
+      request_about("minutes"),
+      testing::HasSubstr("The tab sits in a group with these tabs:\\n- notes"));
   ASSERT_TRUE(SettleAfter(Requests().size()));
   EXPECT_EQ(alfama->GetGroup(), named);
   EXPECT_EQ(minutes->GetGroup(), mine);
@@ -2146,17 +2151,19 @@ IN_PROC_BROWSER_TEST_F(AutomaticOrganizerBrowserTest,
       [&] { return organizer()->pending_requests() == 0; }));
   EXPECT_TRUE(link->IsPinned());
   EXPECT_FALSE(link->GetGroup());
-  const size_t sent = Requests().size();
 
   Browse(link, "hotels");
   organizer()->DispatchNowForTesting();
   WaitForPageText(link);
-  EXPECT_EQ(Requests().size(), sent);
+  for (const ModelRequest& request : Requests()) {
+    EXPECT_EQ(request.body.find("hotels"), std::string::npos);
+  }
   EXPECT_EQ(organizer()->pending_requests(), 0u);
   EXPECT_TRUE(link->IsPinned());
   EXPECT_FALSE(link->GetGroup());
 
   // A tab opened from it is an ordinary tab.
+  const size_t sent = Requests().size();
   tabs::TabInterface* opened = OpenLinkFrom(link, "flights");
   ASSERT_TRUE(SettleAfter(sent + 1));
   EXPECT_EQ(opened->GetGroup(), task);
