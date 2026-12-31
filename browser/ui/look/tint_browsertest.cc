@@ -66,6 +66,7 @@
 #include "uw/browser/ui/look/page_card.h"
 #include "uw/browser/ui/look/page_space_prefs.h"
 #include "uw/browser/ui/look/sidebar_tab_fill.h"
+#include "uw/browser/workspaces/workspace_theme.h"
 #include "uw/components/look/theme.h"
 #include "uw/components/look/theme_prefs.h"
 
@@ -483,8 +484,8 @@ IN_PROC_BROWSER_TEST_F(TintBrowserTest, SidebarTabsLetTheThemeShowThrough) {
 }
 
 // Pin tiles and the active tab are squircles, so the theme shows in the
-// corners of their boxes, flat or as glass. As glass, their rim is lighter than
-// the theme beside it.
+// corners of their boxes, flat or as glass. They are lighter than the theme
+// beside them, and glass has an edge lighter than its body.
 IN_PROC_BROWSER_TEST_F(TintBrowserTest, PinTilesAndTheActiveTabAreSquircles) {
   constexpr int kPins = 4;
   constexpr int kRows = 3;
@@ -509,7 +510,7 @@ IN_PROC_BROWSER_TEST_F(TintBrowserTest, PinTilesAndTheActiveTabAreSquircles) {
     theme.brightness = dark ? 35 : kFullBrightness;
     for (int glass : {0, 60}) {
       theme.glass = glass;
-      SetTheme(browser()->GetProfile(), theme);
+      SetThemeOfWindow(browser(), theme);
       const WindowPicture window(browser());
       const std::vector<gfx::Rect> boxes = TabsOnScreen(sidebar);
       ASSERT_EQ(boxes.size(), static_cast<size_t>(kPins + kRows));
@@ -525,9 +526,15 @@ IN_PROC_BROWSER_TEST_F(TintBrowserTest, PinTilesAndTheActiveTabAreSquircles) {
                 << x << ", " << y;
           }
         }
-        const int x = box.x() + box.height() / 2;
-        EXPECT_GT(color_utils::GetRelativeLuminance(window.At(x, box.y())),
-                  color_utils::GetRelativeLuminance(window.At(x, box.y() - 2)));
+        // How light the box is this far under the middle of its top edge.
+        const auto light = [&](int y) {
+          return color_utils::GetRelativeLuminance(
+              window.At(box.CenterPoint().x(), box.y() + y));
+        };
+        EXPECT_GT(light(0), light(-2));
+        if (glass) {
+          EXPECT_GT(light(0), light(6));
+        }
       }
       SaveWindowScreenshot(browser(),
                            base::StrCat({"squircles-", dark ? "dark" : "light",
@@ -563,7 +570,7 @@ IN_PROC_BROWSER_TEST_F(TintBrowserTest, GlassAtRestDrawsNoFrames) {
   const base::TimeTicks before = last_frame.at();
   Theme theme;
   theme.glass = kFullGlass;
-  SetTheme(browser()->GetProfile(), theme);
+  SetThemeOfWindow(browser(), theme);
   // Looks again every 100 ms, since a still window wakes nothing.
   base::RepeatingTimer look_again;
   look_again.Start(FROM_HERE, base::Milliseconds(100), base::DoNothing());
