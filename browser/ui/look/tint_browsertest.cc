@@ -485,7 +485,7 @@ IN_PROC_BROWSER_TEST_F(TintBrowserTest, SidebarTabsLetTheThemeShowThrough) {
 
 // Pin tiles and the active tab are squircles, so the theme shows in the
 // corners of their boxes, flat or as glass. They are lighter than the theme
-// beside them, and glass has an edge lighter than its body.
+// beside them, and glass has an edge that catches the light at the top left.
 IN_PROC_BROWSER_TEST_F(TintBrowserTest, PinTilesAndTheActiveTabAreSquircles) {
   constexpr int kPins = 4;
   constexpr int kRows = 3;
@@ -526,10 +526,11 @@ IN_PROC_BROWSER_TEST_F(TintBrowserTest, PinTilesAndTheActiveTabAreSquircles) {
                 << x << ", " << y;
           }
         }
-        // How light the box is this far under the middle of its top edge.
+        // How light the box is this far under its top edge, by the left corner
+        // and above the icon.
         const auto light = [&](int y) {
           return color_utils::GetRelativeLuminance(
-              window.At(box.CenterPoint().x(), box.y() + y));
+              window.At(box.x() + 20, box.y() + y));
         };
         EXPECT_GT(light(0), light(-2));
         if (glass) {
