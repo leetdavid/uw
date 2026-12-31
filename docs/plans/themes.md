@@ -204,7 +204,9 @@ Transparency, the window:
 Glass, the window's elements:
 
 - A "Glass" slider under Transparency, also part of the theme. At the left end the elements are flat, as today; that is the default.
-- Moving it right turns pin tiles, the active tab, and the Organize and new buttons at the sidebar's foot into lit glass: a white that fades down the element, a lit top edge, and a faint ring, from frosted, keeping all of the white, to clear, keeping a seventh of it, like the Liquid Glass slider in macOS's settings. The active tab keeps enough white to stand out.
+- Moving it right turns pin tiles, the active tab, and the Organize and new buttons at the sidebar's foot into lit glass, from frosted, keeping all of the white, to clear, keeping a seventh of it, like the Liquid Glass slider in macOS's settings. The active tab keeps enough white to stand out.
+- Agreed on 2026-12-31, T434: the lit glass looks like a droplet of water. It is clear where light enters at the top left and whiter toward the bottom right and the rim, with a small gleam at the top left and a soft shade inside the bottom edge. The rim is white at those two corners and, between them, faintly takes the hues 40 degrees either side of the theme's color. On a theme with no hue, such as Black, the rim is white. It replaced a fade down the element under a straight lit line.
+- Glass costs no power at rest, also agreed on 2026-12-31. It is a few gradients, painted once and kept until the element changes. It has no blur, no layers of its own, and no animation, so it does not bend what is behind it.
 - It works whatever the Transparency. Over a solid sidebar, the elements show the sidebar's color through them, as macOS's glass controls show what is behind them in the window. Agreed on 2026-10-24: no holes cut through the sidebar under the pin tiles.
 - Agreed on 2026-10-24, "add the glass effect to any other leftover interfaces": the workspace switcher's current workspace and the Scratchpad's Tidy and Clear under the pointer are glass pills, and the activity card above the foot is a glass card, its color at 85% under the lit edge. The tab and pin menus are macOS's own, which macOS draws as Liquid Glass already.
 - uw's menus and cards, the command bar, the theme picker, and the "Watch this page" card are frosted glass while Glass is off its left end, as macOS's menus are. The picker frosts as the slider moves. They use macOS's heavier regular glass under their own color at about 85%, so their text always keeps 4.5:1. The cards include the sidebar's, such as the rename card.
@@ -224,7 +226,7 @@ How it is built, for T175:
 - The service hears of a new transparency through Chromium's theme settings, so uw saves a workspace's theme before them.
 - The `tab-tree` patch spans the `NSGlassEffectView` behind the window across the whole window, in Apple's clear style, with no tint of its own.
 - `BrowserFrameViewMac` paints the theme at its cover around the page card. The toolbar and the bookmarks bar paint the page color at the toolbar's cover. Over glass the top container paints nothing behind them, and the toolbar's top corners have no fill of their own.
-- `PaintGlassTabFill` draws pin tiles and the active tab as lit glass, and `browser/ui/glass/glass_background` the foot's buttons, the switcher, Tidy and Clear, and the activity card. Tiles have no drop shadow, since a tab cannot paint outside itself.
+- `PaintGlassTabFill` draws pin tiles and the active tab as lit glass, and `browser/ui/glass/glass_background` the foot's buttons, the switcher, and Tidy and Clear. The activity card takes only the rim. Tiles have no drop shadow, since a tab cannot paint outside itself.
 - A card's bubble gets macOS's regular glass behind it, an `NSGlassEffectView` inside its shadow, and its color at 85%: `FrostOverGlass` for uw's own cards, and `FrostPageBubble` for the bubbles that hold a web page, whose page draws its own see-through color while the window's glass is on.
 - `RoundedOmniboxResultsFrame::UpdateFrost`, in `uw-look`, frosts the suggestion list each time it shows. The list's page draws no color of its own; the frame behind it paints the list's color. `SetFrostedGlass` cuts the address out of the glass with a mask.
 - `FrostOpenMenu` frosts a menu just after it opens. A hook that `uw-look` adds to Chromium's `MenuHost` frosts each of its submenus before it shows.
@@ -234,6 +236,7 @@ Stages:
 1. T174: the glass frames, signed off by the user.
 2. T175: both settings built, with drawn glass on the pin tiles.
 3. T176: real glass on each pin tile, prototyped first.
+4. T434: glass like a droplet of water, on [squircles](arc-style-look.md#squircles).
 
 Acceptance checks:
 

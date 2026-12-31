@@ -44,8 +44,12 @@ A theme setting, from solid to clear, that lets the desktop behind uw's window s
 _Avoid_: Glass, translucency, opacity, vibrancy.
 
 **Glass**:
-A theme setting, from flat to clear, that turns the window's pin tiles, active tab, and buttons into lit glass, as macOS's Liquid Glass does its controls. It is apart from transparency.
+A theme setting, from flat to clear, that turns the window's pin tiles, active tab, and buttons into lit glass, like droplets of water. It is apart from transparency.
 _Avoid_: Transparency, blur.
+
+**Squircle**:
+The shape of the sidebar's tab rows, task rows, pin tiles, and buttons: between a rounded square and a circle, and a little fuller at the bottom, like a droplet of water settled on a square. It is the same with Glass on or off.
+_Avoid_: Pill, bubble, rounded rectangle.
 
 **Hidden sidebar**:
 A sidebar the user has hidden, as Arc's Hide Sidebar does. It takes no width, and the page fills the window.

@@ -193,7 +193,7 @@ Agreed on 2026-10-28 as T56. Before, a dropped tab joined the branch of the tab 
 
 Agreed on 2026-10-24 from the frames "Side by side: the sidebar" and "Side by side: every state". Chromium put the two tabs of a side-by-side view on one row, about 115px each, so their titles shrank to a few letters.
 
-- The pair stacks: one full row per page, the left page on top, inside one box in the sidebar's tile fill. The box has 12px corners and 2px inside and between its 32px rows.
+- The pair stacks: one full row per page, the left page on top, inside one box in the sidebar's tile fill. The box is a [squircle](arc-style-look.md#squircles) with 2px inside and between its 32px rows.
 - Only the page in front is drawn selected, with its close button.
 - While the top row is not in front, it ends in a 13px split icon at 55%, with the tooltip "Split view". Under the pointer the close button takes its place.
 - A pinned pair keeps Chromium's look.

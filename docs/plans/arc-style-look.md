@@ -32,8 +32,9 @@ Agreed on 2026-11-04:
 - **Readable tints.** Text keeps at least a 4.5:1 contrast ratio everywhere on the tint. A mid-tone color cannot do that, so uw makes it lighter or darker, whichever takes the smaller change, and keeps its hue.
 - **Default tints.** Lilac to sky until the user picks a color. Changed on 2026-10-16: dark mode is black whatever color is picked, and the [themes plan](themes.md) makes the tint a theme of up to three colors.
 - **Page card.** The page and its toolbar sit in a card with an 8px inset, a 12px radius, and a soft shadow. The card follows light or dark mode, not the tint. The user can turn its [margin](#margin) off.
-- **Tab rows.** 34px tall with a 10px radius. The active tab is a card. Other tabs have no background until hovered.
-- **Favorites.** Pinned tabs are tiles, four per row, 44px tall with a 12px radius.
+- **Shape.** Tab rows, task rows, pin tiles, the box around a split, and the sidebar's buttons are [squircles](../CONTEXT.md#language). Agreed on 2026-12-31, see [Squircles](#squircles).
+- **Tab rows.** 34px tall. The active tab is a card. Other tabs have no background until hovered.
+- **Favorites.** Pinned tabs are tiles, as many to a row as fit at 32px wide, 36px tall. They were 44px tall until 2026-12-31.
 - **Tasks.** A tab group header is a folder row: a folder icon in the group's color and the name in semibold. While the pointer is on the row, a chevron takes the folder icon's place, as on a [parent tab](keyboard-and-mouse.md#branches-with-the-mouse). It keeps Chromium's collapse, rename, color, and drag. Changed on 2026-10-16: the chevron used to sit at the end of the row.
 - **Sidebar foot.** The Organize button is a pill at the left, and the [new button](keyboard-and-mouse.md#new-button) sits at the right end. The automatic-move message is a small card above them. The new button was added on 2026-10-15.
 - **Toolbar.** 44px tall, on the card.
@@ -72,11 +73,22 @@ Implementability: **5/10**. Dropping the inset is a few lines. The window layout
 - **Unchanged.** Full screen has no card either way. Pop-ups keep Chromium's layout.
 - **Help.** [Themes](../../site/content/help/themes.mdx) says where the switch is and what it does. Help figures keep the margin, the default.
 
+## Squircles
+
+Agreed on 2026-12-31, T434, after the owner asked for tiles and tabs that are "more "round" like a water bubble", then for "a water droplet on a square, so a more whimsical squircle", "not fully round".
+
+Implementability: **8/10**. One outline replaces the rounded rectangle wherever the sidebar draws one.
+
+- One shape for all of them, with Glass on or off. The lower corners are fuller than the upper ones, as in a droplet that has settled.
+- A corner takes half of the shorter side, up to 22px, so rows and tall boxes keep straight sides.
+- The page card, menus, pop-up cards, the activity card, the docked mini player, and the address bar keep their round corners. Site icons are not cut.
+- `components/look/squircle` draws the outline. Chromium's tab clips, hover fills, and click area come from the same path. Focus rings on buttons and task rows stay rounded rectangles close to it.
+
 ## Stages
 
 1. **Screenshot helper.** Built. It saves the sidebar with a task in light and dark mode, an automatic move, and the settings page.
 2. **Tint and card.** Built, except the shadow. The toolbar and the page sit in a card with an 8px inset and a 12px radius. The card has no shadow yet.
-3. **Tab rows and favorites.** Built: 34px rows with a 10px radius, the active tab as a card, and pinned tabs as filled tiles. Tiles use the row radius of 10px, not 12px, because Chromium has one radius for both.
+3. **Tab rows and favorites.** Built: 34px rows with a 10px radius, the active tab as a card, and pinned tabs as filled tiles. Rows and tiles are [squircles](#squircles) since T434.
 4. **Task rows.** Built. The header shows a folder icon in the group's color and the name in semibold. Under the pointer, the chevron takes the folder icon's place. Chromium's colored line beside a task's tabs stays, although the design has none.
 5. **Sidebar foot and toolbar.** The Organize and Undo buttons are pills. The automatic-move message is the [activity card](automatic-organization.md#agreed-scope), built on 2026-10-12. The toolbar keeps Chromium's height of about 46px.
 6. **User tint.** Built. A color picked on uw's settings page drives the gradient and the text color, and a mid-tone pick is made readable.

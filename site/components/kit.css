@@ -118,7 +118,6 @@
   gap: 6px;
   height: 28px;
   padding: 0 10px;
-  border-radius: 14px;
   background: var(--kit-hover);
   font-weight: 500;
 }
@@ -290,13 +289,35 @@
   background: var(--kit-hover);
 }
 
+/* uw's squircle, fuller at the bottom. Browsers without corner-shape draw
+   round corners. */
+.kit-row,
+.kit-pill,
+.kit-split,
+.kit-top .kit-button,
+.kit-heading b {
+  border-radius: 10px;
+}
+
+/* biome-ignore lint/correctness/noUnknownProperty: new in Chrome 139 */
+@supports (corner-shape: squircle) {
+  .kit-row,
+  .kit-pill,
+  .kit-split,
+  .kit-top .kit-button,
+  .kit-heading b {
+    border-radius: 17px;
+    /* biome-ignore lint/correctness/noUnknownProperty: new in Chrome 139 */
+    corner-shape: squircle;
+  }
+}
+
 .kit-row {
   display: flex;
   align-items: center;
   gap: 8px;
   height: 30px;
   padding: 0 8px;
-  border-radius: 8px;
 }
 
 .kit-label {
@@ -434,7 +455,6 @@
 
 .kit-heading b {
   padding: 3px 6px;
-  border-radius: 6px;
   font-weight: 500;
 }
 
@@ -1237,7 +1257,6 @@
   flex-direction: column;
   gap: 2px;
   padding: 2px;
-  border-radius: 12px;
   background: var(--kit-hover);
 }
 
