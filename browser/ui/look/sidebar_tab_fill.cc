@@ -12,48 +12,61 @@
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "third_party/skia/include/core/SkPath.h"
+#include "ui/base/class_property.h"
+#include "ui/base/models/image_model.h"
 #include "ui/color/color_id.h"
 #include "ui/color/color_provider.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/color_utils.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/image/image.h"
 #include "ui/views/view.h"
+#include "uw/components/look/icon_color.h"
 #include "uw/components/look/theme.h"
 #include "uw/components/look/tint.h"
 
 namespace uw {
 namespace {
 
-// White at these strengths, on a light theme and on a dark one.
-struct Whites {
+// How strong a color is, on a light theme and on a dark one. The color is white
+// where nothing else is said.
+struct Strengths {
   float light;
   float dark;
 };
 
 // Glass is nearly clear, a little whiter at the top than at the bottom, and
 // brighter under the pointer.
-constexpr Whites kTopFill = {0.26f, 0.08f};
-constexpr Whites kBottomFill = {0.16f, 0.05f};
-constexpr Whites kHoveredTopFill = {0.50f, 0.16f};
-constexpr Whites kHoveredBottomFill = {0.38f, 0.11f};
-constexpr Whites kActiveFill = {0.86f, 0.14f};
+constexpr Strengths kTopFill = {0.26f, 0.08f};
+constexpr Strengths kBottomFill = {0.16f, 0.05f};
+constexpr Strengths kHoveredTopFill = {0.50f, 0.16f};
+constexpr Strengths kHoveredBottomFill = {0.38f, 0.11f};
+constexpr Strengths kActiveFill = {0.86f, 0.14f};
 // The active tab stays this white at the clearest, so it still stands out.
-constexpr Whites kLeastActiveFill = {0.46f, 0.11f};
+constexpr Strengths kLeastActiveFill = {0.46f, 0.11f};
+
+// The color of a tile's icon, spreading from the icon to this many of the
+// tile's heights away. Stronger under the pointer.
+constexpr Strengths kIconNear = {0.35f, 0.44f};
+constexpr Strengths kHoveredIconNear = {0.46f, 0.55f};
+constexpr Strengths kIconFar = {0.11f, 0.13f};
+constexpr float kIconReach = 0.72f;
 
 // A soft band just inside the edge, where glass bends light: strokes this wide
 // over each other, half of each inside the shape, clear of the text.
 constexpr float kBandWidths[] = {7.0f, 4.5f, 2.5f};
-constexpr Whites kBand = {0.065f, 0.023f};
+constexpr Strengths kBand = {0.065f, 0.023f};
 
 // The hairline around the edge. It catches the light at the top left and the
 // bottom right, and between them nearly goes, in a pale shade of the theme.
 constexpr float kHairline = 0.75f;
 constexpr SkScalar kHairlineStops[] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
-constexpr Whites kNearLight = {1.0f, 0.62f};
-constexpr Whites kNearFading = {0.62f, 0.30f};
-constexpr Whites kBetweenLights = {0.25f, 0.12f};
-constexpr Whites kFarFading = {0.42f, 0.16f};
-constexpr Whites kFarLight = {0.85f, 0.40f};
+constexpr Strengths kNearLight = {1.0f, 0.62f};
+constexpr Strengths kNearFading = {0.62f, 0.30f};
+constexpr Strengths kBetweenLights = {0.25f, 0.12f};
+constexpr Strengths kFarFading = {0.42f, 0.16f};
+constexpr Strengths kFarLight = {0.85f, 0.40f};
 constexpr float kPaleLightness = 0.85f;
 constexpr float kPaleChroma = 0.09f;
 
@@ -62,18 +75,18 @@ SkColor WhiteAt(double strength) {
                      base::ClampRound<SkAlpha>(strength * SK_AlphaOPAQUE));
 }
 
-float Pick(Whites whites, bool dark) {
-  return dark ? whites.dark : whites.light;
+float Pick(Strengths strengths, bool dark) {
+  return dark ? strengths.dark : strengths.light;
 }
 
-SkColor4f White(Whites whites, bool dark) {
-  return SkColor4f::FromColor(WhiteAt(Pick(whites, dark)));
+SkColor4f White(Strengths strengths, bool dark) {
+  return SkColor4f::FromColor(WhiteAt(Pick(strengths, dark)));
 }
 
 // The white of a glass tile, from `from` toward `to` by `amount`, keeping
 // `tint` of it.
-SkColor4f Between(Whites from,
-                  Whites to,
+SkColor4f Between(Strengths from,
+                  Strengths to,
                   double amount,
                   bool dark,
                   float tint) {
@@ -81,19 +94,26 @@ SkColor4f Between(Whites from,
       WhiteAt(tint * std::lerp(Pick(from, dark), Pick(to, dark), amount)));
 }
 
+// The color of a tab's icon, or clear for one with none.
+DEFINE_UI_CLASS_PROPERTY_KEY(SkColor, kIconColorKey, SK_ColorTRANSPARENT)
+
 bool IsOnDark(const views::View* view) {
   return color_utils::IsDark(
       view->GetColorProvider()->GetColor(ui::kColorFrameActive));
 }
 
+SkColor4f At(SkColor color, float strength) {
+  SkColor4f shade = SkColor4f::FromColor(color);
+  shade.fA = strength;
+  return shade;
+}
+
 // A pale shade of `theme` at `strength`. White on a theme with no hue.
 SkColor4f PaleShade(SkColor theme, float strength) {
-  SkColor4f color = IsNeutral(theme)
-                        ? SkColors::kWhite
-                        : SkColor4f::FromColor(ColorOf(
-                              {kPaleLightness, kPaleChroma, OklchOf(theme).h}));
-  color.fA = strength;
-  return color;
+  return At(IsNeutral(theme)
+                ? SK_ColorWHITE
+                : ColorOf({kPaleLightness, kPaleChroma, OklchOf(theme).h}),
+            strength);
 }
 
 cc::PaintFlags Stroke(float width) {
@@ -133,6 +153,17 @@ std::optional<SkColor> SidebarTabFill(
       fill);
 }
 
+void SetTabIcon(views::View* tab, const ui::ImageModel& icon) {
+  const SkColor color =
+      icon.IsImage()
+          ? IconColor(icon.GetImage().AsBitmap()).value_or(SK_ColorTRANSPARENT)
+          : SK_ColorTRANSPARENT;
+  if (color != tab->GetProperty(kIconColorKey)) {
+    tab->SetProperty(kIconColorKey, color);
+    tab->SchedulePaint();
+  }
+}
+
 void PaintGlassTabFill(gfx::Canvas* canvas,
                        const views::View* tab,
                        const SkPath& shape,
@@ -158,6 +189,20 @@ void PaintGlassTabFill(gfx::Canvas* canvas,
                                                        SkTileMode::kClamp));
   }
   canvas->DrawRect(bounds, fill);
+
+  const SkColor icon = tab->GetProperty(kIconColorKey);
+  if (!active && icon != SK_ColorTRANSPARENT) {
+    const gfx::Point middle = bounds.CenterPoint();
+    const SkColor4f colors[] = {
+        At(icon, std::lerp(Pick(kIconNear, dark), Pick(kHoveredIconNear, dark),
+                           hover)),
+        At(icon, Pick(kIconFar, dark))};
+    cc::PaintFlags glow;
+    glow.setShader(cc::PaintShader::MakeRadialGradient(
+        SkPoint::Make(middle.x(), middle.y()), kIconReach * bounds.height(),
+        colors, nullptr, 2, SkTileMode::kClamp));
+    canvas->DrawRect(bounds, glow);
+  }
 
   for (float width : kBandWidths) {
     cc::PaintFlags band = Stroke(width * scale);

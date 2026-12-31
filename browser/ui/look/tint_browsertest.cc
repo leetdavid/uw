@@ -485,7 +485,8 @@ IN_PROC_BROWSER_TEST_F(TintBrowserTest, SidebarTabsLetTheThemeShowThrough) {
 
 // Pin tiles and the active tab are squircles, so the theme shows in the
 // corners of their boxes, flat or as glass. They are lighter than the theme
-// beside them, and glass has an edge that catches the light at the top left.
+// beside them, and glass has an edge that catches the light at the top left. A
+// glass tile takes on its icon's color.
 IN_PROC_BROWSER_TEST_F(TintBrowserTest, PinTilesAndTheActiveTabAreSquircles) {
   constexpr int kPins = 4;
   constexpr int kRows = 3;
@@ -536,6 +537,15 @@ IN_PROC_BROWSER_TEST_F(TintBrowserTest, PinTilesAndTheActiveTabAreSquircles) {
         if (glass) {
           EXPECT_GT(light(0), light(6));
         }
+        // How much redder than blue the sidebar is here.
+        const auto red = [&](int x, int y) {
+          const SkColor color = window.At(x, y);
+          return static_cast<int>(SkColorGetR(color)) -
+                 static_cast<int>(SkColorGetB(color));
+        };
+        const int redder = red(box.CenterPoint().x(), box.y() + 7) -
+                           red(box.CenterPoint().x(), box.y() - 2);
+        EXPECT_EQ(redder > 25, glass && i < kPins) << redder;
       }
       SaveWindowScreenshot(browser(),
                            base::StrCat({"squircles-", dark ? "dark" : "light",

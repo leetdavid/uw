@@ -11,10 +11,10 @@ namespace {
 
 // How far a corner's curve is pulled toward the corner of the square. 0.55
 // draws a circle, and 1 comes closest to the square.
-constexpr float kPull = 0.70f;
+constexpr float kPull = 0.72f;
 
 // The most a corner takes of a side, so a box around two rows keeps its shape.
-constexpr float kMostCorner = 18.0f;
+constexpr float kMostCorner = 13.0f;
 
 }  // namespace
 

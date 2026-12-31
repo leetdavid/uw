@@ -2,6 +2,8 @@
 # dependencies, so they are tested without a window.
 source_set("look") {
   sources = [
+    "icon_color.cc",
+    "icon_color.h",
     "remember.h",
     "squircle.cc",
     "squircle.h",
@@ -33,6 +35,7 @@ source_set("prefs") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "icon_color_unittest.cc",
     "squircle_unittest.cc",
     "theme_unittest.cc",
     "tint_unittest.cc",

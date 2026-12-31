@@ -2143,21 +2143,22 @@ index 48140cb488e51ca30e55afcd492861b94dec6278..29eecec28c90f6c4477a18eacd27e5b5
  
  void TabStripModel::TabGroupStateChanged(
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
-index e8d8cb4facb9428bab15389a8fb137ada0982a21..d1b916a1b76ff770f45d3089e80b20cacc96e027 100644
+index e8d8cb4facb9428bab15389a8fb137ada0982a21..93c4d218eda5960fc43d28dab9c1d8a98a1e8e6f 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -90,6 +90,10 @@
+@@ -90,6 +90,11 @@
  #include "ui/views/view.h"
  #include "ui/views/view_class_properties.h"
  #include "ui/views/view_utils.h"
 +#include "uw/browser/pins/pin_sync.h"
++#include "uw/browser/ui/look/sidebar_tab_fill.h"
 +#include "uw/browser/ui/views/tab_organization/branch_toggle.h"
 +#include "uw/browser/ui/views/tab_organization/key_hint.h"
 +#include "uw/browser/ui/views/tab_organization/mouse_actions.h"
  
  namespace {
  constexpr int kFocusRingInset = 0.0f;
-@@ -344,6 +348,12 @@ TabView::TabView(TabCollectionNode* collection_node)
+@@ -344,6 +349,12 @@ TabView::TabView(TabCollectionNode* collection_node)
      }
    }
  
@@ -2170,7 +2171,7 @@ index e8d8cb4facb9428bab15389a8fb137ada0982a21..d1b916a1b76ff770f45d3089e80b20ca
    title_->SetProperty(views::kElementIdentifierKey, kVerticalTabTitleElementId);
    SetProperty(views::kElementIdentifierKey, kTabElementId);
    // Layout manager must be set after child views are created because the
-@@ -471,6 +481,8 @@ void TabView::UpdateHovered(bool hovered) {
+@@ -471,6 +482,8 @@ void TabView::UpdateHovered(bool hovered) {
    }
  
    hovered_ = hovered;
@@ -2179,7 +2180,7 @@ index e8d8cb4facb9428bab15389a8fb137ada0982a21..d1b916a1b76ff770f45d3089e80b20ca
    if (hover_controller_ && !split_) {
      if (hovered_) {
        hover_controller_->SetSubtleOpacityScale(radial_highlight_opacity_);
-@@ -616,13 +628,18 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -616,13 +629,18 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
    auto* controller = collection_node_->GetController();
    base::WeakPtr<TabView> self = weak_ptr_factory_.GetWeakPtr();
    if (event.IsOnlyMiddleMouseButton()) {
@@ -2199,7 +2200,7 @@ index e8d8cb4facb9428bab15389a8fb137ada0982a21..d1b916a1b76ff770f45d3089e80b20ca
    }
    // Cancel the initialized drag (noop if not started). This is considered
    // a cancel because the drag handler assumes mouse capture when the drag
-@@ -999,6 +1016,8 @@ void TabView::OnAXNameChanged(ax::mojom::StringAttribute attribute,
+@@ -999,6 +1017,8 @@ void TabView::OnAXNameChanged(ax::mojom::StringAttribute attribute,
  void TabView::OnCollapseStateChanged(
      tabs::VerticalTabStripCollapseState state) {
    collapsed_ = state == tabs::VerticalTabStripCollapseState::kCollapsed;
@@ -2208,7 +2209,7 @@ index e8d8cb4facb9428bab15389a8fb137ada0982a21..d1b916a1b76ff770f45d3089e80b20ca
  }
  
  void TabView::OnTabStateChanged() {
-@@ -1012,7 +1031,12 @@ void TabView::OnTabStateChanged() {
+@@ -1012,7 +1032,12 @@ void TabView::OnTabStateChanged() {
    int index = tab_strip_model->GetIndexOfTab(tab);
    CHECK(index != TabStripModel::kNoTab);
  
@@ -2222,7 +2223,18 @@ index e8d8cb4facb9428bab15389a8fb137ada0982a21..d1b916a1b76ff770f45d3089e80b20ca
    split_ = tab->IsSplit();
    pinned_ = tab->IsPinned();
  
-@@ -1129,6 +1153,9 @@ void TabView::UpdateColors() {
+@@ -1065,6 +1090,10 @@ void TabView::UpdateTabData(const tabs::TabInterface* tab) {
+                       !tab->IsActivated() && tab->IsBlocked());
+   icon_->SetAttention(TabIcon::AttentionType::kTabWantsAttentionStatus,
+                       tab_data_.needs_attention);
++  // uw: a pin tile's glass takes on its icon's color.
++  if (tab_data_.favicon != old_data.favicon) {
++    uw::SetTabIcon(this, tab_data_.favicon);
++  }
+   UpdateTitle(tab_data_.title, tab_data_.should_render_loading_title);
+   alert_indicator_->TransitionToAlertState(tab_data_.alert_state);
+   SetHoverCardDataFrom(tab_data_);
+@@ -1129,6 +1158,9 @@ void TabView::UpdateColors() {
    }
    TabStyle::TabColors colors = tab_styling()->CalculateTargetColors();
    title_->SetEnabledColor(colors.foreground_color);
@@ -2232,7 +2244,7 @@ index e8d8cb4facb9428bab15389a8fb137ada0982a21..d1b916a1b76ff770f45d3089e80b20ca
    close_button_->SetColors(colors);
    alert_indicator_->OnParentTabButtonColorChanged();
  
-@@ -1150,6 +1177,11 @@ void TabView::UpdateContrastRatioValues() {
+@@ -1150,6 +1182,11 @@ void TabView::UpdateContrastRatioValues() {
  void TabView::CloseButtonPressed(const ui::Event& event) {
    CHECK(collection_node_);
  

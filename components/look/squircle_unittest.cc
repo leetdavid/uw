@@ -14,21 +14,21 @@ TEST(SquircleTest, FillsItsBounds) {
   EXPECT_EQ(Squircle(tile).computeTightBounds(), tile);
 }
 
-// A circle in a 36px square passes 5.3px in from each corner, and a square
-// passes through it.
+// A circle in a 36px square passes 5.3px in from each corner, a square passes
+// through it, and the squircle passes 3px in.
 TEST(SquircleTest, IsBetweenACircleAndASquare) {
   const SkPath tile = Squircle(SkRect::MakeWH(36, 36));
   EXPECT_FALSE(tile.contains(1, 1));
   EXPECT_FALSE(tile.contains(35, 35));
-  EXPECT_TRUE(tile.contains(4.6f, 4.6f));
-  EXPECT_TRUE(tile.contains(31.4f, 31.4f));
+  EXPECT_TRUE(tile.contains(3.4f, 3.4f));
+  EXPECT_TRUE(tile.contains(32.6f, 32.6f));
 }
 
 TEST(SquircleTest, HasFourEvenCorners) {
   const SkPath tile = Squircle(SkRect::MakeWH(36, 36));
-  for (float in : {3.6f, 4.6f}) {
+  for (float in : {2.6f, 3.4f}) {
     const bool inside = tile.contains(in, in);
-    EXPECT_EQ(inside, in > 4);
+    EXPECT_EQ(inside, in > 3);
     EXPECT_EQ(tile.contains(36 - in, in), inside);
     EXPECT_EQ(tile.contains(in, 36 - in), inside);
     EXPECT_EQ(tile.contains(36 - in, 36 - in), inside);
