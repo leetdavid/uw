@@ -26,6 +26,9 @@
 #include "uw/components/look/theme.h"
 #include "uw/components/look/tint.h"
 
+// Lets a view keep a color.
+DEFINE_UI_CLASS_PROPERTY_TYPE(SkColor)
+
 namespace uw {
 namespace {
 
