@@ -305,10 +305,10 @@
   .kit-split,
   .kit-top .kit-button,
   .kit-heading b {
-    border-radius: 18px;
+    border-radius: 13px;
     /* biome-ignore lint/correctness/noUnknownProperty: new in Chrome 139 */
     /* biome-ignore lint/correctness/noUnknownFunction: new in Chrome 139 */
-    corner-shape: superellipse(1.35);
+    corner-shape: superellipse(1.4);
   }
 }
 

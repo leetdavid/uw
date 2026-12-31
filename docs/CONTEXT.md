@@ -44,7 +44,7 @@ A theme setting, from solid to clear, that lets the desktop behind uw's window s
 _Avoid_: Glass, translucency, opacity, vibrancy.
 
 **Glass**:
-A theme setting, from flat to clear, that turns the window's pin tiles, active tab, and buttons into clear, lit glass, after macOS's Liquid Glass. It is apart from transparency.
+A theme setting, from flat to clear, that turns the window's pin tiles, active tab, and buttons into clear, lit glass, after macOS's Liquid Glass. A pin tile's glass takes on its icon's color. It is apart from transparency.
 _Avoid_: Transparency, blur.
 
 **Squircle**:
