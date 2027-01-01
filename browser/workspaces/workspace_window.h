@@ -44,6 +44,12 @@ namespace uw {
 // at a time. Switching shows the partner and hides this window, per ADR 0009.
 // The workspace, the group, and whether the window is hidden are saved with the
 // session, so a restart or Cmd+Shift+T brings the whole group back.
+//
+// With one list of tabs for each workspace, per ADR 0037, there are no groups.
+// The window itself switches between the workspaces of its profile, by showing
+// another list. All windows share one hidden window for each workspace, which
+// keeps the workspace's list while no window shows it. Only a switch to another
+// profile swaps the window for a hidden one.
 class WorkspaceWindow : public views::WidgetObserver,
                         public ThemeServiceObserver {
  public:
@@ -75,7 +81,7 @@ class WorkspaceWindow : public views::WidgetObserver,
   // Tells `changed` when a restore gives the window another workspace.
   base::CallbackListSubscription ObserveChanges(base::RepeatingClosure changed);
   // Tells `shown` each time a hidden window becomes the one its group shows,
-  // once its partner is hidden.
+  // once its partner is hidden, or a window shows another list.
   static base::CallbackListSubscription ObserveReveals(
       base::RepeatingCallback<void(BrowserWindowInterface*)> shown);
 
@@ -83,10 +89,13 @@ class WorkspaceWindow : public views::WidgetObserver,
   const std::string& workspace() const { return workspace_; }
   bool hidden() const { return hidden_; }
   bool keeper() const { return keeper_; }
-  // Whether the window waits, hidden, for the next Cmd+N. See spare_window.h.
+  // Whether the window waits, hidden, for the next Cmd+N or switch, while
+  // another one shows its workspace. See spare_window.h.
   bool spare() const { return spare_; }
-  // Has this new window wait so. It comes out once it shows.
-  void StandBy();
+  // Makes this hidden window its workspace's spare, or its keeper.
+  void SetSpare(bool spare);
+  // Shows this hidden window as a window of its own.
+  void Open();
   // Whether the window was opened before anything needed it, so it may take
   // its time.
   bool opened_ahead() const { return opened_ahead_; }
@@ -98,7 +107,9 @@ class WorkspaceWindow : public views::WidgetObserver,
   // the group. It stays hidden at launch while another window shows, and a
   // window that shows it, as the Dock does, brings it back.
   void Keep();
-  // The other windows of this window's group.
+  // The other windows of this window's group. With one list: the hidden
+  // windows, and for a hidden window the shown one it would show in, which is
+  // the one used last.
   std::vector<WorkspaceWindow*> Partners() const;
 
   using WindowCallback = base::OnceCallback<void(BrowserWindowInterface*)>;
@@ -110,6 +121,13 @@ class WorkspaceWindow : public views::WidgetObserver,
   bool Switch(std::string_view id, WindowCallback shown = {});
   // Whether a window of this group is on its way to the front.
   bool switching() const;
+  // Whether this window stays and shows another list as it switches to
+  // workspace `id`.
+  bool ChangesListFor(std::string_view id) const;
+  // Shows the list of the window it is given in this one. False when it can't
+  // yet, as while one of the two has yet to join its workspace.
+  void SetChangeList(
+      base::RepeatingCallback<bool(BrowserWindowInterface*)> change);
   // Switches to workspace `id` as a key or a click asks: with the sidebar's
   // slide when the window has one, and at once otherwise.
   void Slide(std::string_view id);
@@ -120,6 +138,11 @@ class WorkspaceWindow : public views::WidgetObserver,
   void WithPartner(std::string_view id,
                    WindowCallback found,
                    bool ahead = false);
+  // Opens a hidden window for workspace `id` of `profile`, `ahead` of any
+  // need for it or not.
+  BrowserWindowInterface* OpenHidden(const std::string& id,
+                                     bool ahead,
+                                     Profile* profile);
   // Puts this group's window for workspace `id` just under this one, where
   // it draws unseen and its page loads, and returns it. Neither window plays
   // macOS's animation while both are on screen. Null when it is not open yet.
@@ -182,12 +205,19 @@ class WorkspaceWindow : public views::WidgetObserver,
   void OnThemeChanged() override;
 
  private:
-  // Puts this window where the group's shown window is, shows it, and hides
-  // that one. It goes in just under the shown window first and comes to the
-  // front once it has drawn, or after 200ms, so the swap never shows it still
-  // drawing. Neither window plays macOS's open or close animation. `revealed`
-  // runs once it is in front.
-  void Reveal(base::OnceClosure revealed = {});
+  // The window that shows in the place this hidden one would, if any.
+  WorkspaceWindow* ShownPartner() const;
+  // Puts this window where `shown` is, shows it, and hides that one. It goes
+  // in just under the shown window first and comes to the front once it has
+  // drawn, or after 200ms, so the swap never shows it still drawing. Neither
+  // window plays macOS's open or close animation. `revealed` runs once it is
+  // in front.
+  void Reveal(WorkspaceWindow* shown, base::OnceClosure revealed = {});
+  // Shows the list of `partner` in this window, then gives `shown` this
+  // window. Tries `again` once a window opened for it has joined.
+  void TakeList(base::WeakPtr<WorkspaceWindow> partner,
+                WindowCallback shown,
+                bool again);
   // Brings this window to the front and hides `shown`.
   void Present(base::WeakPtr<WorkspaceWindow> shown);
   void LoadActiveTab();
@@ -218,6 +248,8 @@ class WorkspaceWindow : public views::WidgetObserver,
                    WindowCallback found,
                    Profile* profile);
   void SaveSession();
+  // Whether the session saves the window at all.
+  void SetSaved(bool saved);
   // Shows the theme of the workspace the window shows now.
   void TakeTheme();
   void OnClosed(BrowserWindowInterface* window);
@@ -254,6 +286,7 @@ class WorkspaceWindow : public views::WidgetObserver,
       theme_observation_{this};
   base::RepeatingClosureList changes_;
   base::RepeatingCallback<void(const std::string&)> slide_;
+  base::RepeatingCallback<bool(BrowserWindowInterface*)> change_list_;
   ui::ScopedUnownedUserData<WorkspaceWindow> user_data_;
   base::WeakPtrFactory<WorkspaceWindow> weak_factory_{this};
 };

@@ -80,6 +80,7 @@
 #include "url/gurl.h"
 #include "uw/browser/tab_organization/ai_connection.h"
 #include "uw/browser/tab_organization/commands.h"
+#include "uw/browser/tab_organization/one_tab_list.h"
 #include "uw/browser/tab_organization/window_screenshot.h"
 #include "uw/browser/ui/views/tab_organization/scratchpad_heading.h"
 #include "uw/browser/ui/views/tab_organization/window_commands.h"
@@ -1364,7 +1365,8 @@ IN_PROC_BROWSER_TEST_F(TabOrganizationControllerBrowserTest,
       ->ResetFromCurrentBrowsers();
   base::RunLoop().RunUntilIdle();
 
-  // The last window hides with the tree, and a new one shows it again.
+  // The last window hides with the tree, and a new one shows it again. With
+  // one list, that is the hidden window itself.
   Profile* profile = browser()->GetProfile();
   BrowserWindowInterface* last = browser();
   last->GetWindow()->Close();
@@ -1372,9 +1374,10 @@ IN_PROC_BROWSER_TEST_F(TabOrganizationControllerBrowserTest,
       [&] { return WorkspaceWindow::From(last)->keeper(); }));
   chrome::NewEmptyWindow(profile);
   ASSERT_TRUE(base::test::RunUntil([&] {
+    BrowserWindowInterface* const shown =
+        GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
     return GlobalBrowserCollection::GetInstance()->GetSize() == 1u &&
-           GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser() !=
-               last;
+           (shown == last) == OneTabList() && !WorkspaceWindow::IsHidden(shown);
   }));
   SetBrowser(GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser());
   EXPECT_TRUE(base::test::RunUntil([&] {

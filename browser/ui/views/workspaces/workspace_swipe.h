@@ -28,6 +28,7 @@
 #include "ui/gfx/image/image_skia.h"
 #include "ui/views/view.h"
 #include "ui/views/view_observer.h"
+#include "ui/views/view_tracker.h"
 #include "ui/views/widget/widget_observer.h"
 
 class BrowserView;
@@ -211,6 +212,14 @@ class WorkspaceSwipe : public ui::EventHandler,
   void OnPagePicture(int slide, gfx::ImageSkia page);
   void ArriveIfReady();
   void SwitchTo(gfx::ImageSkia page, BrowserWindowInterface* partner);
+  // Called once this window shows another list of tabs. They are scrolled
+  // `coming` far, as they were in the hidden window. The one that now keeps
+  // the tabs of workspace `left` takes this window's picture of them, and
+  // scrolls them `leaving` far.
+  void OnTookList(float coming, const std::string& left, float leaving);
+  // How far the tabs are scrolled.
+  float TabsScroll() const;
+  void ScrollTabs(float to);
   void PlaceCover();
   void FadeCover();
   // Takes cover number `cover` away once its fade ends, unless another took
@@ -282,8 +291,8 @@ class WorkspaceSwipe : public ui::EventHandler,
   gfx::ImageSkia picture_;
   raw_ptr<SlideView> slide_view_ = nullptr;
   // The tab areas hidden under the slide, and those given a layer to hide.
-  std::vector<raw_ptr<views::View>> hidden_;
-  std::vector<raw_ptr<views::View>> layered_;
+  std::vector<std::unique_ptr<views::ViewTracker>> hidden_;
+  std::vector<std::unique_ptr<views::ViewTracker>> layered_;
   // What a key's slide does once the tab strip's picture is in.
   base::OnceClosure after_leaving_;
 

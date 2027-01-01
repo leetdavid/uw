@@ -6,11 +6,14 @@
 #include "uw/browser/tab_organization/one_tab_list.h"
 
 #include <algorithm>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/run_loop.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
@@ -22,12 +25,17 @@
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/headless/test/headless_mode_browsertest.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_test_util.h"
+#include "chrome/browser/sessions/session_restore.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
@@ -36,10 +44,13 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_close_button.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/prefs/pref_service.h"
 #include "components/split_tabs/split_tab_visual_data.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tab_groups/tab_group_visual_data.h"
@@ -47,6 +58,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_delegate.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "ui/base/base_window.h"
@@ -54,17 +66,22 @@
 #include "ui/base/idle/scoped_set_idle_state.h"
 #include "ui/display/screen.h"
 #include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
+#include "ui/views/controls/scroll_view.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/view.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
+#include "uw/browser/tab_organization/ai_connection.h"
 #include "uw/browser/tab_organization/spare_window.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/tab_organization/window_screenshot.h"
+#include "uw/browser/ui/views/command_bar/command_bar.h"
 #include "uw/browser/ui/views/pins/inactive_pin_overlay.h"
+#include "uw/browser/ui/views/workspaces/workspace_swipe.h"
 #include "uw/browser/workspaces/workspace_list.h"
 #include "uw/browser/workspaces/workspace_window.h"
 
@@ -416,6 +433,84 @@ std::vector<Browser*> Windows(bool spare) {
   return windows;
 }
 
+// Another window takes over the page of one that closes. The closing window's
+// features stop watching it, as it may still be loading.
+IN_PROC_BROWSER_TEST_F(OneTabListBrowserTest, AClosingWindowLetsGoOfItsPage) {
+  // Watches the selected page as Chromium's features do.
+  class Feature : public TabStripModelObserver {
+   public:
+    explicit Feature(TabStripModel* tabs)
+        : page_(tabs->GetActiveWebContents()) {
+      tabs->AddObserver(this);
+    }
+
+    content::WebContents* page() { return page_; }
+
+    void OnTabStripModelChanged(
+        TabStripModel* tabs,
+        const TabStripModelChange& change,
+        const TabStripSelectionChange& selection) override {
+      if (selection.active_tab_changed()) {
+        page_ = selection.new_contents;
+      }
+    }
+
+   private:
+    raw_ptr<content::WebContents> page_;
+  };
+
+  Browser* first = browser();
+  tabs::TabInterface* mail = Open(first, kMail);
+  Browser* second = OpenAnother(first);
+  Pick(second, mail);
+  Feature feature(TabsOf(second));
+  ASSERT_EQ(feature.page(), mail->GetContents());
+
+  TabsOf(second)->CloseAllTabs();
+  EXPECT_FALSE(feature.page());
+  EXPECT_TRUE(TabsOf(first)->HoldsPage(mail));
+}
+
+// A window that takes a tab's page as it replaces it, from one that no longer
+// shows it, tells Chromium's features about each page once.
+IN_PROC_BROWSER_TEST_F(OneTabListBrowserTest,
+                       AWindowReplacesAPageAnotherOneHas) {
+  Browser* first = browser();
+  tabs::TabInterface* mail = Open(first, kMail);
+  Pick(first, mail);
+  Browser* second = OpenAnother(first);
+  Pick(second, mail);
+  ASSERT_FALSE(TabsOf(first)->HoldsPage(mail));
+  second->GetWindow()->Hide();
+
+  std::unique_ptr<content::WebContents> page = content::WebContents::Create(
+      content::WebContents::CreateParams(first->GetProfile()));
+  content::WebContents* const replaced_by = page.get();
+  TabsOf(first)->DiscardWebContents(mail->GetContents(), std::move(page));
+  EXPECT_EQ(mail->GetContents(), replaced_by);
+  EXPECT_TRUE(TabsOf(first)->HoldsPage(mail));
+  second->GetWindow()->Show();
+}
+
+IN_PROC_BROWSER_TEST_F(OneTabListBrowserTest,
+                       TheFindBarLetsGoOfAPageAnotherWindowHad) {
+  Browser* first = browser();
+  Browser* second = OpenAnother(first);
+  CreateIncognitoBrowser();
+  while (TabsOf(first)->count() > 1) {
+    TabsOf(first)->CloseWebContentsAt(0, TabCloseTypes::CLOSE_NONE);
+    base::RunLoop().RunUntilIdle();
+  }
+  tabs::TabInterface* last = TabsOf(first)->GetActiveTab();
+  Pick(second, last);
+  ASSERT_FALSE(TabsOf(first)->HoldsPage(last));
+  ASSERT_TRUE(first->GetFeatures().GetFindBarController());
+
+  const base::WeakPtr<BrowserWindowInterface> closed = first->GetWeakPtr();
+  TabsOf(second)->CloseWebContentsAt(0, TabCloseTypes::CLOSE_USER_GESTURE);
+  EXPECT_TRUE(base::test::RunUntil([&] { return !closed; }));
+}
+
 // A window kept ready, hidden, for the next Cmd+N.
 class SpareWindowBrowserTest : public OneTabListBrowserTest {
  protected:
@@ -479,6 +574,8 @@ IN_PROC_BROWSER_TEST_F(SpareWindowBrowserTest, CmdNShowsIt) {
   EXPECT_EQ(Rows(spare).size(), before.size() + 1);
   EXPECT_EQ(TabsOf(spare)->GetIndexOfTab(blank), TabsOf(spare)->count() - 1);
   EXPECT_FALSE(blank->GetGroup());
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return CommandBar::From(spare)->IsShowing(); }));
 
   ASSERT_TRUE(ui_test_utils::NavigateToURL(spare, GURL(kMusic)));
   base::RunLoop().RunUntilIdle();
@@ -583,6 +680,347 @@ IN_PROC_BROWSER_TEST_F(SpareWindowBrowserTest, ItIsNotSaved) {
     EXPECT_EQ(TabsAt(window, kMail).size(), 1u);
     EXPECT_EQ(TabsAt(window, kIssues).size(), 1u);
   }
+}
+
+// A window switches between the workspaces of its profile by showing another
+// list, which a hidden window keeps meanwhile.
+class WorkspaceListBrowserTest : public SpareWindowBrowserTest {
+ protected:
+  static std::string AddWorkspace(const std::string& name, Profile* profile) {
+    return WorkspaceList::Get().Add(
+        name, std::string(WorkspaceList::Get().UnusedIcon()),
+        profile->GetBaseName());
+  }
+
+  // Switches `window` to `workspace`, and returns the window that shows it.
+  static Browser* Switch(Browser* window, const std::string& workspace) {
+    BrowserWindowInterface* there = nullptr;
+    EXPECT_TRUE(WorkspaceWindow::From(window)->Switch(
+        workspace, base::BindLambdaForTesting(
+                       [&](BrowserWindowInterface* shown) { there = shown; })));
+    EXPECT_TRUE(base::test::RunUntil([&] { return !!there; }));
+    base::RunLoop().RunUntilIdle();
+    EXPECT_EQ(WorkspaceWindow::From(there)->workspace(), workspace);
+    EXPECT_TRUE(there->GetWindow()->IsVisible());
+    return there->GetBrowserForMigrationOnly();
+  }
+
+  static std::vector<Browser*> HiddenOn(const std::string& workspace) {
+    std::vector<Browser*> windows;
+    for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+      const WorkspaceWindow* self = WorkspaceWindow::From(window);
+      if (self && self->hidden() && self->workspace() == workspace) {
+        windows.push_back(window->GetBrowserForMigrationOnly());
+      }
+    }
+    return windows;
+  }
+
+  // Leaves `window` on a second workspace at kNotes, with kMail and kIssues
+  // on the first.
+  void FillTwoWorkspaces(Browser* window) {
+    ASSERT_TRUE(ui_test_utils::NavigateToURL(window, GURL(kMail)));
+    Open(window, kIssues);
+    ASSERT_TRUE(SpareFor(window));
+    Switch(window, AddWorkspace("Reading", window->GetProfile()));
+    ASSERT_TRUE(ui_test_utils::NavigateToURL(window, GURL(kNotes)));
+    ASSERT_TRUE(SpareFor(window));
+  }
+
+  // The one window that shows, once the session brought it back as
+  // FillTwoWorkspaces left it, with a hidden one for the first workspace.
+  static Browser* Restored() {
+    const auto& workspaces = WorkspaceList::Get().workspaces();
+    Browser* window = nullptr;
+    EXPECT_TRUE(base::test::RunUntil([&] {
+      std::vector<Browser*> shown = Windows(/*spare=*/false);
+      std::erase_if(
+          shown, [](Browser* each) { return !each->GetWindow()->IsVisible(); });
+      window = shown.size() == 1 ? shown[0] : nullptr;
+      return window && !TabsAt(window, kNotes).empty() &&
+             HiddenOn(workspaces[0].id).size() == 1;
+    }));
+    if (window) {
+      EXPECT_EQ(WorkspaceWindow::From(window)->workspace(), workspaces[1].id);
+    }
+    return window;
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest, TheWindowStays) {
+  Browser* window = browser();
+  const std::string home = WorkspaceWindow::From(window)->workspace();
+  tabs::TabInterface* mail = Open(window, kMail);
+  Open(window, kIssues);
+  Pick(window, mail);
+  content::WebContents* page = mail->GetContents();
+  ASSERT_TRUE(content::ExecJs(page, "document.title = 'Mail (2)'"));
+  Browser* kept = SpareFor(window);
+  ASSERT_TRUE(kept);
+
+  // The spare keeps the tabs of the workspace the window leaves.
+  const std::string reading = AddWorkspace("Reading", window->GetProfile());
+  EXPECT_EQ(Switch(window, reading), window);
+  EXPECT_EQ(TabsOf(window)->count(), 1);
+  EXPECT_TRUE(WorkspaceWindow::From(kept)->keeper());
+  EXPECT_FALSE(kept->GetWindow()->IsVisible());
+  EXPECT_TRUE(TabsOf(kept)->LeadsList());
+  EXPECT_EQ(TabsOf(kept)->GetActiveTab(), mail);
+  EXPECT_TRUE(TabsOf(kept)->HoldsPage(mail));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(window, GURL(kNotes)));
+  EXPECT_EQ(Rows(window), std::vector<std::string>{"Notes*"});
+
+  // Back there, it shows the tab it showed, with its page as it was.
+  EXPECT_EQ(Switch(window, home), window);
+  EXPECT_EQ(TabsOf(window)->GetActiveTab(), mail);
+  EXPECT_EQ(mail->GetContents(), page);
+  EXPECT_EQ(Shown(window), page);
+  EXPECT_FALSE(IsHazed(window));
+  EXPECT_EQ(page->GetTitle(), u"Mail (2)");
+  EXPECT_EQ(TabsAt(window, kIssues).size(), 1u);
+
+  // Each workspace has one hidden window, however often the window switches.
+  Switch(window, reading);
+  Switch(window, home);
+  EXPECT_EQ(SpareFor(window), kept);
+  EXPECT_EQ(HiddenOn(home).size(), 1u);
+  EXPECT_EQ(HiddenOn(reading).size(), 1u);
+}
+
+// Back on a workspace, the sidebar is scrolled as it was, with its tasks still
+// folded.
+IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest, TheSidebarStaysAsItWas) {
+  Browser* window = browser();
+  const std::string home = WorkspaceWindow::From(window)->workspace();
+  tabs::TabInterface* mail = Open(window, kMail);
+  tabs::TabInterface* issues = Open(window, kIssues);
+  for (int i = 0; i < 40; ++i) {
+    chrome::AddTabAt(window, GURL(), -1, /*foreground=*/false);
+  }
+  Pick(window, mail);
+  auto* controller = TabOrganizationController::From(window);
+  ASSERT_TRUE(controller->MoveToNewTask(
+      {*controller->IdFor(mail), *controller->IdFor(issues)}, u"Trip"));
+  const tab_groups::TabGroupId task = *mail->GetGroup();
+  const auto look = [&] {
+    return TabsOf(window)->group_model()->GetTabGroup(task)->visual_data();
+  };
+  TabsOf(window)->ChangeTabGroupVisuals(
+      task, tab_groups::TabGroupVisualData(look()->title(), look()->color(),
+                                           /*is_collapsed=*/true));
+  ASSERT_TRUE(SpareFor(window));
+  // The scroll position of `shown`'s tabs once they are laid out.
+  const auto scroll = [](Browser* shown) {
+    BrowserView* view = BrowserView::GetBrowserViewForBrowser(shown);
+    view->GetWidget()->LayoutRootViewIfNecessary();
+    return views::AsViewClass<TabStripView>(
+               view->tab_strip_view()->GetTabStripView())
+        ->unpinned_tabs_scroll_view();
+  };
+  scroll(window)->ScrollToOffset(gfx::PointF(0, 200));
+
+  const auto slide = [&](const std::string& workspace) {
+    WorkspaceWindow::From(window)->Slide(workspace);
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return WorkspaceWindow::From(window)->workspace() == workspace &&
+             !WorkspaceSwipe::From(window)->sliding();
+    }));
+    base::RunLoop().RunUntilIdle();
+  };
+  slide(AddWorkspace("Reading", window->GetProfile()));
+  EXPECT_EQ(scroll(window)->CurrentOffset().y(), 0);
+  EXPECT_EQ(scroll(HiddenOn(home)[0])->CurrentOffset().y(), 200);
+  slide(home);
+  EXPECT_EQ(TabsOf(window)->GetActiveTab(), mail);
+  EXPECT_EQ(scroll(window)->CurrentOffset().y(), 200);
+  EXPECT_TRUE(look()->is_collapsed());
+}
+
+// Before a spare is ready, or without room for one, a hidden window opens as
+// the window switches.
+IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest, ItSwitchesWithoutASpare) {
+  MakeSpareWindowsInTestsForTesting(false);
+  Browser* window = browser();
+  const std::string home = WorkspaceWindow::From(window)->workspace();
+  tabs::TabInterface* mail = Open(window, kMail);
+  Pick(window, mail);
+  const std::string reading = AddWorkspace("Reading", window->GetProfile());
+  EXPECT_EQ(Switch(window, reading), window);
+  ASSERT_EQ(HiddenOn(home).size(), 1u);
+  EXPECT_EQ(TabsOf(HiddenOn(home)[0])->GetActiveTab(), mail);
+  EXPECT_TRUE(base::test::RunUntil([&] { return HiddenOn(reading).empty(); }));
+  EXPECT_EQ(Switch(window, home), window);
+  EXPECT_EQ(TabsOf(window)->GetActiveTab(), mail);
+  EXPECT_TRUE(base::test::RunUntil([&] { return HiddenOn(home).empty(); }));
+  EXPECT_EQ(HiddenOn(reading).size(), 1u);
+}
+
+IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest, AnotherWindowStaysBehind) {
+  Browser* first = browser();
+  const std::string home = WorkspaceWindow::From(first)->workspace();
+  tabs::TabInterface* mail = Open(first, kMail);
+  tabs::TabInterface* issues = Open(first, kIssues);
+  Pick(first, mail);
+  Browser* second = OpenAnother(first);
+  Pick(second, issues);
+  ASSERT_TRUE(SpareFor(first));
+  const std::vector<std::string> rows = Rows(second);
+
+  const std::string reading = AddWorkspace("Reading", first->GetProfile());
+  EXPECT_EQ(Switch(first, reading), first);
+  EXPECT_EQ(Rows(second), rows);
+  EXPECT_EQ(Shown(second), issues->GetContents());
+  EXPECT_TRUE(TabsOf(second)->LeadsList());
+
+  EXPECT_EQ(Switch(first, home), first);
+  EXPECT_EQ(TabsOf(first)->GetActiveTab(), mail);
+  EXPECT_EQ(Shown(first), mail->GetContents());
+  EXPECT_EQ(Shown(second), issues->GetContents());
+  ExpectSameSidebars(first, second);
+}
+
+// The window that stays has a tab selected whose page the leaving one shows,
+// and gets that page after another.
+IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest,
+                       AnotherWindowGetsEveryPageBack) {
+  Browser* first = browser();
+  tabs::TabInterface* mail = Open(first, kMail);
+  tabs::TabInterface* issues = Open(first, kIssues);
+  Browser* second = OpenAnother(first);
+  Pick(second, issues);
+  Pick(first, mail);
+  Pick(first, issues);
+  ASSERT_TRUE(TabsOf(first)->HoldsPage(mail));
+  ASSERT_TRUE(TabsOf(first)->HoldsPage(issues));
+  // The other window's title follows only once it has the page.
+  ASSERT_TRUE(
+      content::ExecJs(issues->GetContents(), "document.title = 'Issues (3)'"));
+
+  Switch(first, AddWorkspace("Reading", first->GetProfile()));
+  EXPECT_TRUE(TabsOf(second)->HoldsPage(mail));
+  EXPECT_TRUE(TabsOf(second)->HoldsPage(issues));
+  EXPECT_EQ(Shown(second), issues->GetContents());
+  EXPECT_FALSE(IsHazed(second));
+}
+
+IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest, AnUnusedNewTabCloses) {
+  Browser* first = browser();
+  Open(first, kMail);
+  Browser* window = SpareFor(first);
+  ASSERT_TRUE(window);
+  chrome::ExecuteCommand(first, IDC_NEW_WINDOW);
+  ASSERT_TRUE(window->GetWindow()->IsVisible());
+  EXPECT_EQ(TabsOf(window)->count(), 3);
+  const std::string reading = AddWorkspace("Reading", first->GetProfile());
+  EXPECT_EQ(Switch(window, reading), window);
+  EXPECT_EQ(TabsOf(first)->count(), 2);
+}
+
+// What brings a page of a hidden workspace to the front, as a click on its
+// notification does, switches the window to it.
+IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest, AHiddenPageComesToTheFront) {
+  Browser* window = browser();
+  const std::string home = WorkspaceWindow::From(window)->workspace();
+  tabs::TabInterface* mail = Open(window, kMail);
+  ASSERT_TRUE(SpareFor(window));
+  Switch(window, AddWorkspace("Reading", window->GetProfile()));
+  content::WebContents* page = mail->GetContents();
+  page->GetDelegate()->ActivateContents(page);
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return WorkspaceWindow::From(window)->workspace() == home; }));
+  EXPECT_EQ(TabsOf(window)->GetActiveTab(), mail);
+  EXPECT_EQ(Shown(window), page);
+  EXPECT_EQ(Windows(/*spare=*/false).size(), 2u);
+}
+
+IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest, ADeletedWorkspacesTabsClose) {
+  Browser* window = browser();
+  const std::string home = WorkspaceWindow::From(window)->workspace();
+  Open(window, kMail);
+  ASSERT_TRUE(SpareFor(window));
+  const std::string reading = AddWorkspace("Reading", window->GetProfile());
+  Switch(window, reading);
+  Open(window, kNotes);
+  WorkspaceWindow::Delete(reading, /*with_profile=*/false);
+  EXPECT_TRUE(base::test::RunUntil([&] { return HiddenOn(reading).empty(); }));
+  EXPECT_EQ(WorkspaceWindow::From(window)->workspace(), home);
+  EXPECT_TRUE(window->GetWindow()->IsVisible());
+  EXPECT_EQ(TabsAt(window, kMail).size(), 1u);
+  EXPECT_TRUE(TabsAt(window, kNotes).empty());
+}
+
+// A workspace on another profile shows in a window of that profile, in the same
+// place.
+IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest, AnotherProfileSwapsTheWindow) {
+  Browser* window = browser();
+  const std::string home = WorkspaceWindow::From(window)->workspace();
+  tabs::TabInterface* mail = Open(window, kMail);
+  Pick(window, mail);
+  ASSERT_TRUE(SpareFor(window));
+  ProfileManager* profiles = g_browser_process->profile_manager();
+  Profile& other = profiles::testing::CreateProfileSync(
+      profiles, profiles->GenerateNextProfileDirectoryPath());
+  const std::string work = AddWorkspace("Work", &other);
+  Browser* there = Switch(window, work);
+  EXPECT_EQ(there->GetProfile(), &other);
+  EXPECT_FALSE(window->GetWindow()->IsVisible());
+  EXPECT_EQ(there->GetWindow()->GetBounds(), window->GetWindow()->GetBounds());
+  EXPECT_TRUE(base::test::RunUntil([&] { return HiddenOn(home).size() == 1; }));
+
+  Browser* back = Switch(there, home);
+  EXPECT_EQ(TabsOf(back)->GetActiveTab(), mail);
+  EXPECT_EQ(Shown(back), mail->GetContents());
+  EXPECT_FALSE(there->GetWindow()->IsVisible());
+}
+
+// A window left for another profile's workspace keeps the tab it shows, also
+// when the workspace's spare is older.
+IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest,
+                       AnotherProfileLeavesTheSelectedTab) {
+  Browser* first = browser();
+  const std::string home = WorkspaceWindow::From(first)->workspace();
+  const std::string reading = AddWorkspace("Reading", first->GetProfile());
+  Switch(first, reading);
+  tabs::TabInterface* notes = Open(first, kNotes);
+  Pick(first, Open(first, kIssues));
+  Switch(first, home);
+  Browser* window = nullptr;
+  for (int i = 0; i < 2; ++i) {
+    window = SpareFor(first);
+    ASSERT_TRUE(window);
+    chrome::ExecuteCommand(first, IDC_NEW_WINDOW);
+    ASSERT_TRUE(window->GetWindow()->IsVisible());
+  }
+  ASSERT_EQ(Switch(window, reading), window);
+  Pick(window, notes);
+
+  ProfileManager* profiles = g_browser_process->profile_manager();
+  Profile& other = profiles::testing::CreateProfileSync(
+      profiles, profiles->GenerateNextProfileDirectoryPath());
+  Browser* there = Switch(window, AddWorkspace("Work", &other));
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return HiddenOn(reading).size() == 1; }));
+  Browser* back = Switch(there, reading);
+  EXPECT_EQ(TabsOf(back)->GetActiveTab(), notes);
+}
+
+IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest, PRE_ItIsSaved) {
+  Browser* window = browser();
+  SessionStartupPref::SetStartupPref(
+      window->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
+  FillTwoWorkspaces(window);
+}
+
+IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest, ItIsSaved) {
+  Browser* window = Restored();
+  ASSERT_TRUE(window);
+  // The page the test launches with opens in the window that shows.
+  EXPECT_EQ(TabsOf(window)->count(), 2);
+  EXPECT_EQ(Switch(window, WorkspaceList::Get().workspaces()[0].id), window);
+  EXPECT_EQ(TabsOf(window)->count(), 2);
+  EXPECT_EQ(TabsAt(window, kMail).size(), 1u);
+  EXPECT_EQ(TabsAt(window, kIssues).size(), 1u);
+  EXPECT_EQ(TabsOf(window)->GetActiveTab(), TabsAt(window, kMail)[0]);
 }
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
@@ -732,6 +1170,8 @@ class OneTabListMouseBrowserTest : public OneTabListBrowserTest {
 IN_PROC_BROWSER_TEST_F(OneTabListMouseBrowserTest,
                        MANUAL_ClicksClosesAndDragsInTwoWindows) {
   Browser* first = browser();
+  // A new window's command bar would lie over the rows.
+  first->GetProfile()->GetPrefs()->SetBoolean(kCommandBarEnabledPref, false);
   std::vector<tabs::TabInterface*> tabs;
   for (int i = 0; i < 7; ++i) {
     tabs.push_back(Open(

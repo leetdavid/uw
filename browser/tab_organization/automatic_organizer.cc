@@ -35,8 +35,10 @@
 #include "uw/browser/ai_providers/api_key_store.h"
 #include "uw/browser/ai_providers/models.h"
 #include "uw/browser/tab_organization/ai_connection.h"
+#include "uw/browser/tab_organization/one_tab_list.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/terminal/terminal_tab.h"
+#include "uw/browser/workspaces/workspace_window.h"
 
 namespace uw {
 namespace {
@@ -443,12 +445,16 @@ bool AutomaticOrganizer::HasSuggestion() const {
 }
 
 AutomaticOrganizer* AutomaticOrganizer::Leader() const {
+  AutomaticOrganizer* first = nullptr;
   for (BrowserWindowInterface* window : controller_->Windows()) {
     if (AutomaticOrganizer* organizer = From(window)) {
-      return organizer;
+      if (OneTabList() && WorkspaceWindow::IsHidden(window)) {
+        return organizer;
+      }
+      first = first ? first : organizer;
     }
   }
-  return nullptr;
+  return first;
 }
 
 void AutomaticOrganizer::Broadcast(const Event& event, uint64_t step) {
@@ -477,8 +483,10 @@ uint64_t AutomaticOrganizer::UndoStep() const {
 std::vector<AutomaticOrganizer::Change> AutomaticOrganizer::RecentChanges()
     const {
   const base::Time now = base::Time::Now();
+  const AutomaticOrganizer* leader = Leader();
+  const std::vector<Change>& changes = leader ? leader->changes_ : changes_;
   std::vector<Change> recent;
-  for (auto change = changes_.rbegin(); change != changes_.rend(); ++change) {
+  for (auto change = changes.rbegin(); change != changes.rend(); ++change) {
     if (now - change->time <= kChangesKept) {
       recent.push_back(*change);
     }
@@ -551,8 +559,11 @@ void AutomaticOrganizer::Scan() {
     UpdateNaming();
     ScheduleSettle();
   }
-  // A window that does not lead tracks its pages without asking.
-  const bool enabled = Enabled() && leads;
+  // A window that does not lead tracks its pages without asking, and so does
+  // one that has just joined others, which asked about them.
+  const bool joining =
+      OneTabList() && known == 0 && controller_->Windows().size() > 1;
+  const bool enabled = Enabled() && leads && !joining;
   bool due = false;
   for (const Page& page : tree.pages()) {
     content::WebContents* contents = controller_->PageContents(page.id);

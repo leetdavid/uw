@@ -13,6 +13,7 @@
 #include "base/functional/function_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/run_loop.h"
+#include "base/test/bind.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
@@ -306,10 +307,14 @@ class PinsBrowserTest : public headless::HeadlessModeBrowserTest,
     });
   }
 
+  // The windows of UnpinAfterARestart(): one on each of two workspaces, and
+  // without one list the hidden one the first switched from.
+  static size_t WindowsToRestore() { return OneTabList() ? 2u : 3u; }
+
   // Pins kMail in a second window too, and switches the first window to a
-  // second workspace on the profile, so a hidden window has a copy as well.
-  // The next start restores all three windows with their copies.
-  void PinInThreeWindowsBeforeARestart() {
+  // second workspace on the profile. The next start restores all the windows
+  // with their copies.
+  void PinInEveryWindowBeforeARestart() {
     Profile* profile = browser()->GetProfile();
     SessionStartupPref::SetStartupPref(
         profile, SessionStartupPref(SessionStartupPref::LAST));
@@ -318,9 +323,13 @@ class PinsBrowserTest : public headless::HeadlessModeBrowserTest,
         "Reading", std::string(list.UnusedIcon()), profile->GetBaseName());
     Pin(browser(), GURL(kMail));
     CreateBrowser(profile);
-    WorkspaceWindow::From(browser())->Switch(reading);
+    bool switched = false;
+    WorkspaceWindow::From(browser())->Switch(
+        reading, base::BindLambdaForTesting(
+                     [&](BrowserWindowInterface*) { switched = true; }));
     ASSERT_TRUE(base::test::RunUntil([&] {
-      return GetAllBrowserWindowInterfaces().size() == 3u &&
+      return switched &&
+             GetAllBrowserWindowInterfaces().size() == WindowsToRestore() &&
              AllShow(GetAllBrowserWindowInterfaces(), {GURL(kMail)});
     }));
     // Lets the session take the tabs' data before the browser quits. A window
@@ -340,7 +349,8 @@ class PinsBrowserTest : public headless::HeadlessModeBrowserTest,
     std::vector<BrowserWindowInterface*> windows;
     ASSERT_TRUE(base::test::RunUntil([&] {
       windows = GetAllBrowserWindowInterfaces();
-      return windows.size() == 3u && AllShow(windows, {GURL(kMail)});
+      return windows.size() == WindowsToRestore() &&
+             AllShow(windows, {GURL(kMail)});
     }));
     base::RunLoop().RunUntilIdle();
     BrowserWindowInterface* shown = nullptr;
@@ -782,7 +792,7 @@ IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
 
 IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        PRE_UnpinningFromTheTabStripAfterARestartAddsNoCopies) {
-  PinInThreeWindowsBeforeARestart();
+  PinInEveryWindowBeforeARestart();
 }
 
 IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
@@ -793,7 +803,7 @@ IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
 
 IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
                        PRE_UnpinningFromTheMenuAfterARestartAddsNoCopies) {
-  PinInThreeWindowsBeforeARestart();
+  PinInEveryWindowBeforeARestart();
 }
 
 IN_PROC_BROWSER_TEST_P(PinsBrowserTest,
@@ -1054,7 +1064,8 @@ IN_PROC_BROWSER_TEST_P(PinsBrowserTest, ThePageFollowsAWorkspaceSwitch) {
   ASSERT_TRUE(base::test::RunUntil([&] { return partner != nullptr; }));
   ASSERT_TRUE(ShowsPins(partner, {GURL(kNotes)}));
   // Selecting the pin in the shown window takes the page from the hidden one.
-  MovePage(browser(), partner);
+  Select(partner, 0);
+  ASSERT_TRUE(Holds(partner, page));
 
   // Switching back, the page follows into the window that shows.
   WorkspaceWindow::From(partner)->Switch(personal);

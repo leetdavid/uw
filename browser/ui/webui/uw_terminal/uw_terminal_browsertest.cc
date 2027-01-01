@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <signal.h>
 
+#include <algorithm>
 #include <functional>
 #include <optional>
 #include <string>
@@ -30,6 +31,7 @@
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/tab_contents/chrome_web_contents_view_handle_drop.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -767,9 +769,9 @@ IN_PROC_BROWSER_TEST_F(BusyTerminalWarningBrowserTest,
       [&] { return WorkspaceWindow::From(window)->keeper(); }));
   EXPECT_FALSE(CloseWarning::DialogForTesting(window));
   ASSERT_TRUE(base::test::RunUntil(
-      [&] { return TabOrganizationController::IsCopy(idle_tab); }));
+      [&] { return SharedTree::IsUnloaded(idle_tab->GetContents()); }));
   base::RunLoop().RunUntilIdle();
-  EXPECT_FALSE(TabOrganizationController::IsCopy(busy_tab));
+  EXPECT_FALSE(SharedTree::IsUnloaded(busy_tab->GetContents()));
   EXPECT_EQ(busy_tab->GetContents(), busy);
 }
 
@@ -783,18 +785,11 @@ IN_PROC_BROWSER_TEST_F(BusyTerminalWarningBrowserTest,
   const std::string reading =
       list.Add("Reading", std::string(list.UnusedIcon()),
                browser()->GetProfile()->GetBaseName());
-  WorkspaceWindow* behind = WorkspaceWindow::From(browser());
-  ASSERT_TRUE(behind->Switch(reading));
-  BrowserWindowInterface* front = nullptr;
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    for (WorkspaceWindow* partner : behind->Partners()) {
-      if (partner->workspace() == reading && !partner->hidden() &&
-          partner->window()->GetWindow()->IsVisible()) {
-        front = partner->window();
-      }
-    }
-    return front != nullptr;
-  }));
+  const std::string home = WorkspaceWindow::From(browser())->workspace();
+  base::test::TestFuture<BrowserWindowInterface*> switched;
+  ASSERT_TRUE(WorkspaceWindow::From(browser())->Switch(reading,
+                                                       switched.GetCallback()));
+  BrowserWindowInterface* front = switched.Get();
   base::test::TestFuture<BrowserWindowInterface*> opened;
   WorkspaceWindow::OpenWindow(reading, opened.GetCallback());
   BrowserWindowInterface* other = opened.Get();
@@ -811,7 +806,13 @@ IN_PROC_BROWSER_TEST_F(BusyTerminalWarningBrowserTest,
   ui_test_utils::BrowserDestroyedObserver closed(front);
   front->GetWindow()->Close();
   closed.Wait();
-  EXPECT_TRUE(base::test::RunUntil([&] { return behind->keeper(); }));
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return std::ranges::any_of(
+        GetAllBrowserWindowInterfaces(), [&](BrowserWindowInterface* window) {
+          const WorkspaceWindow* self = WorkspaceWindow::From(window);
+          return self->keeper() && self->workspace() == home;
+        });
+  }));
 }
 
 // With shared tabs off, closing a window closes its tabs, so uw asks first.

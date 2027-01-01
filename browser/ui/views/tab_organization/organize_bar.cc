@@ -47,6 +47,7 @@
 #include "uw/browser/ui/views/tab_organization/problem_reports_card.h"
 #include "uw/browser/ui/views/tab_organization/window_commands.h"
 #include "uw/browser/ui/views/theme_picker/theme_picker.h"
+#include "uw/browser/workspaces/workspace_window.h"
 
 namespace uw {
 namespace {
@@ -163,6 +164,11 @@ OrganizeBar::OrganizeBar(BrowserWindowInterface* window)
               }
             },
             base::Unretained(this)));
+  }
+  if (WorkspaceWindow* workspace = WorkspaceWindow::From(window_)) {
+    // The card is about a tab of the workspace the window showed.
+    workspace_subscription_ = workspace->ObserveChanges(
+        base::BindRepeating(&OrganizeBar::HideCard, base::Unretained(this)));
   }
 }
 

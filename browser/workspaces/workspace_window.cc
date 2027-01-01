@@ -26,6 +26,7 @@
 #include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
+#include "chrome/browser/ui/browser_init_state.h"  // nogncheck
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
@@ -44,12 +45,14 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/base_window.h"
+#include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/compositor/compositor.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
 #include "uw/browser/little_window/little_window_mark.h"
+#include "uw/browser/tab_organization/one_tab_list.h"
 #include "uw/browser/tab_organization/page_copy.h"
 #include "uw/browser/workspaces/workspace_list.h"
 #include "uw/browser/workspaces/workspace_theme.h"
@@ -189,14 +192,27 @@ void WorkspaceWindow::ShowSavedIcon(content::WebContents* page) {
 
 std::vector<WorkspaceWindow*> WorkspaceWindow::Partners() const {
   std::vector<WorkspaceWindow*> partners;
-  for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
-    WorkspaceWindow* other = From(window);
-    if (other && other != this && other->group_ == group_ &&
-        !window->IsDeleteScheduled()) {
-      partners.push_back(other);
+  bool has_shown = !hidden_;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
+      [&](BrowserWindowInterface* window) {
+        WorkspaceWindow* other = From(window);
+        if (other && other != this && !window->IsDeleteScheduled() &&
+            (OneTabList() ? other->hidden_ || !std::exchange(has_shown, true)
+                          : other->group_ == group_)) {
+          partners.push_back(other);
+        }
+        return true;
+      });
+  return partners;
+}
+
+WorkspaceWindow* WorkspaceWindow::ShownPartner() const {
+  for (WorkspaceWindow* partner : Partners()) {
+    if (!partner->hidden_) {
+      return partner;
     }
   }
-  return partners;
+  return nullptr;
 }
 
 bool WorkspaceWindow::Switch(std::string_view id, WindowCallback shown) {
@@ -204,13 +220,70 @@ bool WorkspaceWindow::Switch(std::string_view id, WindowCallback shown) {
     return false;
   }
   WithPartner(id, base::BindOnce(
-                      [](WindowCallback shown, BrowserWindowInterface* window) {
-                        From(window)->Reveal(
+                      [](base::WeakPtr<WorkspaceWindow> self,
+                         WindowCallback shown, BrowserWindowInterface* window) {
+                        WorkspaceWindow* partner = From(window);
+                        if (!self) {
+                          return;
+                        }
+                        if (partner != self.get() &&
+                            self->ChangesListFor(partner->workspace_)) {
+                          self->TakeList(partner->weak_factory_.GetWeakPtr(),
+                                         std::move(shown), /*again=*/true);
+                          return;
+                        }
+                        partner->Reveal(
+                            partner == self.get() ? nullptr : self.get(),
                             shown ? base::BindOnce(std::move(shown), window)
                                   : base::OnceClosure());
                       },
-                      std::move(shown)));
+                      weak_factory_.GetWeakPtr(), std::move(shown)));
   return true;
+}
+
+bool WorkspaceWindow::ChangesListFor(std::string_view id) const {
+  const WorkspaceList::Workspace* workspace = WorkspaceList::Get().Find(id);
+  return OneTabList() && workspace &&
+         workspace->profile == window_->GetProfile()->GetBaseName();
+}
+
+void WorkspaceWindow::SetChangeList(
+    base::RepeatingCallback<bool(BrowserWindowInterface*)> change) {
+  change_list_ = std::move(change);
+}
+
+void WorkspaceWindow::TakeList(base::WeakPtr<WorkspaceWindow> partner,
+                               WindowCallback shown,
+                               bool again) {
+  revealing_ = false;
+  if (!partner || !change_list_) {
+    return;
+  }
+  if (!change_list_.Run(partner->window_)) {
+    if (!again) {
+      return;
+    }
+    // A hidden window keeps the list this one leaves.
+    if (!window_->GetTabStripModel()->SharesList()) {
+      OpenHidden(workspace_, /*ahead=*/false, window_->GetProfile());
+    }
+    // A window just opened joins its workspace first.
+    revealing_ = true;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&WorkspaceWindow::TakeList, weak_factory_.GetWeakPtr(),
+                       partner, std::move(shown), /*again=*/false));
+    return;
+  }
+  workspace_ = partner->workspace_;
+  SaveSession();
+  changes_.Notify();
+  TakeTheme();
+  LoadActiveTab();
+  Reveals().Notify(window_);
+  if (shown) {
+    std::move(shown).Run(window_);
+  }
 }
 
 bool WorkspaceWindow::switching() const {
@@ -317,11 +390,13 @@ void WorkspaceWindow::Restore(
       WorkspaceList::Get().Find(Find(extra_data, kWorkspaceKey));
   if (workspace && workspace->profile == window->GetProfile()->GetBaseName()) {
     self->workspace_ = workspace->id;
-    if (std::string group = Find(extra_data, kGroupKey); !group.empty()) {
+    if (std::string group = Find(extra_data, kGroupKey);
+        !group.empty() && !OneTabList()) {
       self->group_ = std::move(group);
     }
     self->SetHidden(Find(extra_data, kHiddenKey) == "true");
-    self->keeper_ = self->hidden_ && Find(extra_data, kKeeperKey) == "true";
+    self->keeper_ = self->hidden_ &&
+                    (OneTabList() || Find(extra_data, kKeeperKey) == "true");
   } else {
     // The window of a deleted workspace comes back on its own.
     self->workspace_ = WorkspaceList::Get().FirstFor(window->GetProfile()).id;
@@ -336,7 +411,7 @@ void WorkspaceWindow::Restore(
   }
   // A group shows one window. A window revealed before this one came back
   // goes behind it again.
-  if (!self->hidden_) {
+  if (!self->hidden_ && !OneTabList()) {
     for (WorkspaceWindow* partner : self->Partners()) {
       if (!partner->hidden_) {
         partner->SetHidden(true);
@@ -393,9 +468,21 @@ bool WorkspaceWindow::WillShow(BrowserWindowInterface* window) {
     return true;
   }
   if (!IsRestoring(window->GetProfile())) {
-    self->Reveal();
+    WorkspaceWindow* shown = self->ShownPartner();
+    if (shown && shown->ChangesListFor(self->workspace_)) {
+      shown->Switch(self->workspace_,
+                    base::BindOnce([](BrowserWindowInterface* window) {
+                      window->GetWindow()->Activate();
+                    }));
+    } else {
+      self->Reveal(shown);
+    }
   }
   return false;
+}
+
+void WorkspaceWindow::Open() {
+  Reveal(nullptr);
 }
 
 void WorkspaceWindow::OnWidgetVisibilityChanged(views::Widget* widget,
@@ -429,18 +516,13 @@ base::CallbackListSubscription WorkspaceWindow::ObserveReveals(
   return Reveals().Add(std::move(shown));
 }
 
-void WorkspaceWindow::Reveal(base::OnceClosure revealed) {
+void WorkspaceWindow::Reveal(WorkspaceWindow* shown,
+                             base::OnceClosure revealed) {
   if (revealed) {
     revealed_.push_back(std::move(revealed));
   }
   if (revealing_) {
     return;
-  }
-  WorkspaceWindow* shown = nullptr;
-  for (WorkspaceWindow* partner : Partners()) {
-    if (!partner->hidden_) {
-      shown = partner;
-    }
   }
   // With nothing to swap with, or once something else has put the window on
   // screen, it comes to the front at once.
@@ -502,8 +584,10 @@ void WorkspaceWindow::Present(base::WeakPtr<WorkspaceWindow> shown) {
   reveal_timer_.Stop();
   keeper_ = false;
   spare_ = false;
+  window_->GetTabStripModel()->SetStandsBy(false);
   SetHidden(false);
   SaveSession();
+  SetSaved(true);
   if (shown && shown.get() != this) {
     window_->GetWindow()->SetBounds(shown->window_->GetWindow()->GetBounds());
   }
@@ -603,17 +687,34 @@ void WorkspaceWindow::OpenPartner(const std::string& id,
       return;
     }
   }
+  if (BrowserWindowInterface* opened = OpenHidden(id, ahead, profile)) {
+    std::move(found).Run(opened);
+  }
+}
+
+BrowserWindowInterface* WorkspaceWindow::OpenHidden(const std::string& id,
+                                                    bool ahead,
+                                                    Profile* profile) {
   BrowserWindowCreateParams params(*profile, /*from_user_gesture=*/true);
   params.initial_bounds = window_->GetWindow()->GetBounds();
+  if (OneTabList()) {
+    // It takes another window's state if it shows, and its part once it has
+    // joined its workspace.
+    params.initial_show_state = ui::mojom::WindowShowState::kNormal;
+    params.omit_from_session_restore = true;
+  }
   BrowserWindowInterface* opened = CreateBrowserWindow(std::move(params));
   WorkspaceWindow* partner = From(opened);
   if (!partner) {
-    return;
+    return nullptr;
   }
   partner->workspace_ = id;
   partner->group_ = group_;
   partner->opened_ahead_ = ahead;
   partner->SetHidden(true);
+  if (OneTabList()) {
+    partner->SetSpare(true);
+  }
   partner->SaveSession();
   partner->changes_.Notify();
   partner->TakeTheme();
@@ -621,7 +722,7 @@ void WorkspaceWindow::OpenPartner(const std::string& id,
                          ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
   new_tab.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
   Navigate(&new_tab);
-  std::move(found).Run(opened);
+  return opened;
 }
 
 // static
@@ -676,38 +777,37 @@ void WorkspaceWindow::Delete(std::string_view id, bool with_profile) {
     ForgetClosedWindows(loaded, deleted);
   }
 
-  std::vector<WorkspaceWindow*> shown;
-  for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
-    WorkspaceWindow* self = From(window);
-    if (!self || self->workspace_ != deleted || window->IsDeleteScheduled()) {
-      continue;
+  const auto windows = [](std::string_view id) {
+    std::vector<WorkspaceWindow*> windows;
+    for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+      if (WorkspaceWindow* self = From(window);
+          self && self->workspace_ == id && !window->IsDeleteScheduled()) {
+        windows.push_back(self);
+      }
     }
-    self->forget_ = true;
-    if (self->hidden_) {
-      window->GetWindow()->Close();
-    } else {
-      shown.push_back(self);
-    }
-  }
-  // The profile goes once every window that showed the workspace has
-  // switched away, so no window of another workspace closes with it.
-  base::OnceClosure after = base::DoNothing();
-  if (with_profile) {
-    after = base::BindOnce(&DeleteProfile, profile);
-  }
-  const base::RepeatingClosure switched =
-      base::BarrierClosure(shown.size(), std::move(after));
+    return windows;
+  };
+  std::vector<WorkspaceWindow*> shown = windows(deleted);
+  std::erase_if(shown,
+                [](const WorkspaceWindow* self) { return self->hidden_; });
+  // The workspace's windows close, and its profile goes, once every window that
+  // showed it has switched away, so no window of another workspace closes with
+  // it.
+  const base::RepeatingClosure switched = base::BarrierClosure(
+      shown.size(), base::BindOnce(
+                        [](decltype(windows) windows, std::string deleted,
+                           base::OnceClosure after) {
+                          for (WorkspaceWindow* self : windows(deleted)) {
+                            self->forget_ = true;
+                            self->window_->GetWindow()->Close();
+                          }
+                          std::move(after).Run();
+                        },
+                        windows, deleted,
+                        with_profile ? base::BindOnce(&DeleteProfile, profile)
+                                     : base::DoNothing()));
   for (WorkspaceWindow* self : shown) {
-    self->Switch(before, base::BindOnce(
-                             [](base::WeakPtr<WorkspaceWindow> self,
-                                base::RepeatingClosure switched,
-                                BrowserWindowInterface*) {
-                               if (self) {
-                                 self->window_->GetWindow()->Close();
-                               }
-                               switched.Run();
-                             },
-                             self->weak_factory_.GetWeakPtr(), switched));
+    self->Switch(before, base::IgnoreArgs<BrowserWindowInterface*>(switched));
   }
 }
 
@@ -817,7 +917,7 @@ void WorkspaceWindow::OnClosed(BrowserWindowInterface* window) {
     ForgetClosedWindows(window->GetProfile(), workspace_);
     return;
   }
-  if (hidden_ || browser_shutdown::IsTryingToQuit()) {
+  if (hidden_ || browser_shutdown::IsTryingToQuit() || OneTabList()) {
     return;
   }
   for (WorkspaceWindow* partner : Partners()) {
@@ -866,13 +966,13 @@ void WorkspaceWindow::RevealOrphans() {
   }
   for (WorkspaceWindow* self : hidden) {
     if (shown.insert(self->group_).second) {
-      self->Reveal();
+      self->Reveal(nullptr);
     }
   }
   // A window the user closed stays closed, unless no other window would
   // show at all.
   if (shown.empty() && !keepers.empty()) {
-    keepers.front()->Reveal();
+    keepers.front()->Reveal(nullptr);
   }
 }
 
@@ -881,14 +981,28 @@ void WorkspaceWindow::SetHidden(bool hidden) {
   SetContentsHidden(hidden);
 }
 
-void WorkspaceWindow::StandBy() {
-  spare_ = true;
-  opened_ahead_ = true;
-  SetHidden(true);
+void WorkspaceWindow::SetSpare(bool spare) {
+  spare_ = spare;
+  keeper_ = !spare;
+  window_->GetTabStripModel()->SetStandsBy(spare);
+  SaveSession();
+  SetSaved(!spare);
+}
+
+void WorkspaceWindow::SetSaved(bool saved) {
+  BrowserInitState* state = BrowserInitState::From(window_);
+  if (state->omit_from_session_restore() != saved) {
+    return;
+  }
+  state->set_omit_from_session_restore(!saved);
+  if (SessionService* service =
+          SessionServiceFactory::GetForProfile(window_->GetProfile())) {
+    service->ResetFromCurrentBrowsers();
+  }
 }
 
 void WorkspaceWindow::Keep() {
-  if (!hidden_) {
+  if (!hidden_ && !OneTabList()) {
     for (WorkspaceWindow* partner : Partners()) {
       partner->window_->GetWindow()->Close();
     }

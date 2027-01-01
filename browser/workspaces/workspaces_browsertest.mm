@@ -10,6 +10,7 @@
 
 #include "base/auto_reset.h"
 #include "base/files/file_path.h"
+#include "base/functional/function_ref.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/sys_string_conversions.h"
@@ -79,6 +80,7 @@
 #include "url/gurl.h"
 #include "uw/browser/tab_organization/ai_connection.h"
 #include "uw/browser/tab_organization/commands.h"
+#include "uw/browser/tab_organization/one_tab_list.h"
 #include "uw/browser/tab_organization/shared_tree.h"
 #include "uw/browser/tab_organization/window_screenshot.h"
 #include "uw/browser/ui/views/tab_organization/window_commands.h"
@@ -206,6 +208,17 @@ class WorkspacesBrowserTest : public headless::HeadlessModeBrowserTest {
     return shown;
   }
 
+  // The hidden window that `window` switches to for `workspace`, if any.
+  static BrowserWindowInterface* Behind(BrowserWindowInterface* window,
+                                        const std::string& workspace) {
+    for (WorkspaceWindow* partner : WorkspaceWindow::From(window)->Partners()) {
+      if (partner->workspace() == workspace && partner->hidden()) {
+        return partner->window();
+      }
+    }
+    return nullptr;
+  }
+
   static content::WebContents* PageOf(BrowserWindowInterface* window) {
     return window->GetActiveTabInterface()->GetContents();
   }
@@ -284,31 +297,42 @@ class WorkspacesBrowserTest : public headless::HeadlessModeBrowserTest {
     return elsewhere;
   }
 
-  // Loads `page` in browser() and switches it to a new workspace, so it hides
-  // behind the partner this returns.
-  BrowserWindowInterface* SwitchAway(const GURL& page) {
+  // Loads `page` in browser() and switches it to a new workspace, on the
+  // profile `on` or its own. Returns the window that shows it. The hidden one
+  // behind it keeps the workspace on `page`.
+  BrowserWindowInterface* SwitchAway(const GURL& page, Profile* on = nullptr) {
     Load(browser(), page);
-    const std::string reading = AddWorkspace("Reading", profile());
+    const std::string reading = AddWorkspace("Reading", on ? on : profile());
     WorkspaceWindow::From(browser())->Switch(reading);
     BrowserWindowInterface* partner = WaitForShown(browser(), reading);
     CHECK(partner);
     return partner;
   }
 
-  // Checks that `window`, shown by something besides its group, took
-  // `partner`'s place and shows its page.
-  static void ExpectShownInsteadOf(BrowserWindowInterface* window,
-                                   BrowserWindowInterface* partner) {
-    EXPECT_EQ(WaitForShown(window, WorkspaceWindow::From(window)->workspace()),
-              window);
-    EXPECT_TRUE(base::test::RunUntil(
-        [&] { return !partner->GetWindow()->IsVisible(); }));
-    EXPECT_TRUE(WorkspaceWindow::From(partner)->hidden());
-    EXPECT_FALSE(NSWindowOf(window).contentView.hidden);
+  // Checks that something that shows `hidden`, as `show` does, shows its
+  // workspace in `partner`'s place, with its page. Returns the window that
+  // does.
+  static BrowserWindowInterface* ExpectShownInsteadOf(
+      BrowserWindowInterface* hidden,
+      BrowserWindowInterface* partner,
+      base::FunctionRef<void()> show) {
+    const std::string workspace = WorkspaceWindow::From(hidden)->workspace();
+    content::WebContents* page = PageOf(hidden);
+    show();
+    BrowserWindowInterface* shown = WaitForShown(partner, workspace);
+    EXPECT_EQ(shown, OneTabList() ? partner : hidden);
     EXPECT_TRUE(base::test::RunUntil([&] {
-      return PageOf(window)->GetVisibility() == content::Visibility::VISIBLE;
+      return std::ranges::count_if(Windows(), [](auto* window) {
+               return window->GetWindow()->IsVisible();
+             }) == 1;
     }));
-    EXPECT_FALSE(PageOf(window)->GetController().NeedsReload());
+    EXPECT_FALSE(WorkspaceWindow::From(shown)->hidden());
+    EXPECT_FALSE(NSWindowOf(shown).contentView.hidden);
+    EXPECT_EQ(PageOf(shown), page);
+    EXPECT_TRUE(base::test::RunUntil(
+        [&] { return page->GetVisibility() == content::Visibility::VISIBLE; }));
+    EXPECT_FALSE(page->GetController().NeedsReload());
+    return shown;
   }
 
   // Whether a tab of `window` shows `url`.
@@ -358,9 +382,10 @@ class WorkspacesBrowserTest : public headless::HeadlessModeBrowserTest {
     }));
     EXPECT_TRUE(std::ranges::contains(WorkspaceWindow::From(shown)->Partners(),
                                       WorkspaceWindow::From(behind)));
+    const bool stays = WorkspaceWindow::From(shown)->ChangesListFor(back);
     WorkspaceWindow::From(shown)->Switch(back);
-    EXPECT_EQ(WaitForShown(shown, back), behind);
-    EXPECT_EQ(Windows().size(), 2u);
+    EXPECT_EQ(WaitForShown(shown, back), stays ? shown : behind);
+    EXPECT_TRUE(base::test::RunUntil([&] { return Windows().size() == 2u; }));
   }
 };
 
@@ -378,6 +403,7 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest, EachProfileStartsAsAWorkspace) {
 // in both take the profile's mode.
 IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest, TwoWorkspacesShowTwoThemes) {
   SetMode(ThemeService::BrowserColorScheme::kLight);
+  const std::string personal = WorkspaceWindow::From(browser())->workspace();
   const std::string reading = AddWorkspace("Reading", profile());
   const std::vector<SuggestedTheme> suggested = SuggestedThemes();
   Theme butter;
@@ -393,6 +419,8 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest, TwoWorkspacesShowTwoThemes) {
   wine.brightness = suggested[6].brightness;
   SetThemeOfWindow(partner, wine);
   Load(partner, GURL(kNotes));
+  BrowserWindowInterface* behind = Behind(partner, personal);
+  ASSERT_TRUE(behind);
 
   const auto frame = [](BrowserWindowInterface* window) {
     return BrowserView::GetBrowserViewForBrowser(window)
@@ -406,12 +434,12 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest, TwoWorkspacesShowTwoThemes) {
                            ".matches")
         .ExtractBool();
   };
-  EXPECT_EQ(ThemeOfWindow(browser()), butter);
+  EXPECT_EQ(ThemeOfWindow(behind), butter);
   EXPECT_EQ(ThemeOfWindow(partner), wine);
-  EXPECT_EQ(frame(browser()), TintFrom(butter.colors[0]).start);
+  EXPECT_EQ(frame(behind), TintFrom(butter.colors[0]).start);
   EXPECT_EQ(frame(partner),
             TintFrom(ColorAsShown(wine, wine.colors[0])).start);
-  EXPECT_FALSE(dark(browser()));
+  EXPECT_FALSE(dark(behind));
   EXPECT_FALSE(dark(partner));
   SaveWindowScreenshot(partner->GetBrowserForMigrationOnly(),
                        "workspace-dark-wine");
@@ -537,6 +565,7 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
 
 // The mode is one per profile, so every workspace shares it.
 IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest, WorkspacesShareTheMode) {
+  const std::string personal = WorkspaceWindow::From(browser())->workspace();
   const std::string reading = AddWorkspace("Reading", profile());
   SetMode(ThemeService::BrowserColorScheme::kDark);
   Load(browser(), GURL(kForm));
@@ -547,7 +576,7 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest, WorkspacesShareTheMode) {
   black.brightness = 0;
   SetThemeOfWindow(partner, black);
   Load(partner, GURL(kForm));
-  EXPECT_TRUE(IsDark(PageOf(browser())));
+  EXPECT_TRUE(IsDark(PageOf(Behind(partner, personal))));
   EXPECT_TRUE(IsDark(PageOf(partner)));
 }
 
@@ -649,7 +678,7 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest, TheCardBehindAPageTakesTheMode) {
   EXPECT_EQ(card(), SK_ColorWHITE);
 }
 
-IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest, SwitchingSwapsTheWindowInPlace) {
+IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest, SwitchingStaysInPlace) {
   const std::string personal = WorkspaceWindow::From(browser())->workspace();
   const std::string reading = AddWorkspace("Reading", profile());
   const gfx::Rect bounds(80, 60, 900, 640);
@@ -662,14 +691,15 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest, SwitchingSwapsTheWindowInPlace) {
   RunWindowCommand(browser(), kGoToWorkspace1 + 1);
   BrowserWindowInterface* partner = WaitForShown(browser(), reading);
   ASSERT_TRUE(partner);
-  EXPECT_NE(partner, browser());
+  EXPECT_EQ(partner == browser(), OneTabList());
   EXPECT_EQ(partner->GetProfile(), profile());
   EXPECT_EQ(partner->GetWindow()->GetBounds(), bounds);
-  EXPECT_FALSE(browser()->GetWindow()->IsVisible());
+  EXPECT_FALSE(Behind(partner, personal)->GetWindow()->IsVisible());
 
   RunWindowCommand(partner, kGoToWorkspace1);
   EXPECT_EQ(WaitForShown(browser(), personal), browser());
-  EXPECT_FALSE(partner->GetWindow()->IsVisible());
+  EXPECT_EQ(browser()->GetWindow()->GetBounds(), bounds);
+  EXPECT_FALSE(Behind(browser(), reading)->GetWindow()->IsVisible());
   EXPECT_EQ(content::EvalJs(PageOf(browser()),
                             "document.getElementById('field').value"),
             "half typed");
@@ -779,9 +809,9 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
   ASSERT_TRUE(partner);
 
   // As when a link from another app opens in the hidden window.
-  browser()->GetWindow()->Show();
+  Behind(partner, personal)->GetWindow()->Show();
   EXPECT_EQ(WaitForShown(browser(), personal), browser());
-  EXPECT_FALSE(partner->GetWindow()->IsVisible());
+  EXPECT_FALSE(Behind(browser(), reading)->GetWindow()->IsVisible());
 }
 
 // The command bar's open-tab rows come from these: every window of the
@@ -880,17 +910,21 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
 // As an extension's windows.create({focused: false}) does.
 IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
                        AHiddenWindowShownInactiveTakesItsGroupsPlace) {
+  const std::string personal = WorkspaceWindow::From(browser())->workspace();
   BrowserWindowInterface* partner = SwitchAway(GURL(kNotes));
-  browser()->GetWindow()->ShowInactive();
-  ExpectShownInsteadOf(browser(), partner);
+  BrowserWindowInterface* hidden = Behind(partner, personal);
+  ExpectShownInsteadOf(hidden, partner,
+                       [&] { hidden->GetWindow()->ShowInactive(); });
 }
 
 // macOS's Window menu, the Dock, and Cmd+` show a window past BrowserView.
 IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
                        AHiddenWindowMacOSShowsTakesItsGroupsPlace) {
+  const std::string personal = WorkspaceWindow::From(browser())->workspace();
   BrowserWindowInterface* partner = SwitchAway(GURL(kNotes));
-  [NSWindowOf(browser()) makeKeyAndOrderFront:nil];
-  ExpectShownInsteadOf(browser(), partner);
+  BrowserWindowInterface* hidden = Behind(partner, personal);
+  ExpectShownInsteadOf(hidden, partner,
+                       [&] { [NSWindowOf(hidden) makeKeyAndOrderFront:nil]; });
 }
 
 IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest, PrivateWindowsHaveNoWorkspace) {
@@ -1049,15 +1083,16 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
   EXPECT_FALSE(Started(notes) || Queued(notes));
   EXPECT_FALSE(Started(later) || Queued(later));
 
-  // Switching back shows the restored window, with no third one, and loads
-  // its tab. Its other tab loads once selected.
+  // Switching back shows the restored tabs, with no third window, and loads
+  // the one selected. The other tab loads once selected.
   WorkspaceWindow::From(shown)->Switch(personal);
-  EXPECT_EQ(WaitForShown(shown, personal), behind);
-  EXPECT_EQ(Windows().size(), 2u);
+  BrowserWindowInterface* back = WaitForShown(shown, personal);
+  EXPECT_EQ(back, OneTabList() ? shown : behind);
+  EXPECT_TRUE(base::test::RunUntil([&] { return Windows().size() == 2u; }));
   EXPECT_TRUE(
       base::test::RunUntil([&] { return Committed(notes) == GURL(kNotes); }));
   EXPECT_FALSE(Started(later) || Queued(later));
-  TabStripModel* tabs = behind->GetTabStripModel();
+  TabStripModel* tabs = back->GetTabStripModel();
   tabs->ActivateTabAt(tabs->GetIndexOfWebContents(later));
   EXPECT_TRUE(
       base::test::RunUntil([&] { return Committed(later) == GURL(kLater); }));
@@ -1115,24 +1150,30 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
 // menu.
 IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
                        MANUAL_TheWindowMenuLeavesOutTheHiddenWindow) {
+  const std::string personal = WorkspaceWindow::From(browser())->workspace();
   BrowserWindowInterface* partner = SwitchAway(GURL(kNotes));
+  BrowserWindowInterface* hidden = Behind(partner, personal);
   [NSApp.windowsMenu update];
   EXPECT_TRUE(Listed(partner)) << WindowMenu();
-  EXPECT_FALSE(Listed(browser())) << WindowMenu();
+  EXPECT_FALSE(Listed(hidden)) << WindowMenu();
 
   // Window > Bring All to Front leaves it behind.
   [NSApp arrangeInFront:nil];
   base::RunLoop().RunUntilIdle();
-  EXPECT_FALSE(browser()->GetWindow()->IsVisible());
+  EXPECT_FALSE(hidden->GetWindow()->IsVisible());
   EXPECT_TRUE(partner->GetWindow()->IsVisible());
 }
 
 // Run with pnpm run window-tests: only a real window draws its page.
 IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
                        MANUAL_AHiddenWindowMacOSShowsDrawsItsPage) {
+  const std::string personal = WorkspaceWindow::From(browser())->workspace();
   BrowserWindowInterface* partner = SwitchAway(GURL(kGreen));
-  [NSWindowOf(browser()) makeKeyAndOrderFront:nil];
-  ExpectShownInsteadOf(browser(), partner);
+  BrowserWindowInterface* hidden = Behind(partner, personal);
+  EXPECT_EQ(ExpectShownInsteadOf(
+                hidden, partner,
+                [&] { [NSWindowOf(hidden) makeKeyAndOrderFront:nil]; }),
+            browser());
   SkColor middle = SK_ColorWHITE;
   for (int tries = 0; tries < 30 && !IsGreen(middle); ++tries) {
     Wait(base::Milliseconds(100));
@@ -1143,9 +1184,13 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
   SaveNativeWindowScreenshot(browser(), "workspace-shown-by-macos");
 }
 
+// A switch to another profile always swaps the window.
 IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
                        ASwitchDrawsUnderTheWindowThenComesUpWithoutAnimating) {
-  BrowserWindowInterface* partner = SwitchAway(GURL(kNotes));
+  ProfileManager* manager = g_browser_process->profile_manager();
+  BrowserWindowInterface* partner = SwitchAway(
+      GURL(kNotes), &profiles::testing::CreateProfileSync(
+                        manager, manager->GenerateNextProfileDirectoryPath()));
   const std::string work = WorkspaceWindow::From(browser())->workspace();
   ASSERT_TRUE(WorkspaceWindow::From(partner)->Switch(work));
   // browser() is in, under the window that shows, drawing its page unseen.
@@ -1184,21 +1229,24 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest, ANewWindowStillAnimates) {
 // Run with pnpm run window-tests: switching each way, the window in front
 // always shows one of the two pages, or the fade between them, and never a
 // blank page. While both windows are on screen, the one coming waits under
-// the one going, and neither plays macOS's animation. Capturing the screen
-// itself, which would show that animation, needs a permission the VM has not
-// granted, so each window is captured on its own.
+// the one going, and neither plays macOS's animation. With one list, the
+// window itself shows the other page. Capturing the screen itself, which would
+// show that animation, needs a permission the VM has not granted, so each
+// window is captured on its own.
 IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
                        MANUAL_ASwitchNeverShowsABlankOrAnimatingWindow) {
+  const std::string work = WorkspaceWindow::From(browser())->workspace();
   BrowserWindowInterface* partner = SwitchAway(GURL(kBlue));
   Load(partner, GURL(kGreen));
-  const std::string work = WorkspaceWindow::From(browser())->workspace();
   const std::string reading = WorkspaceWindow::From(partner)->workspace();
   Wait(base::Milliseconds(500));
 
   BrowserWindowInterface* from = partner;
   int frames = 0;
   for (const std::string& to : {work, reading, work}) {
-    BrowserWindowInterface* coming = from == partner ? browser() : partner;
+    const bool stays = WorkspaceWindow::From(from)->ChangesListFor(to);
+    BrowserWindowInterface* coming = stays ? from : Behind(from, to);
+    ASSERT_TRUE(coming);
     RunWindowCommand(from, to == work ? kPreviousWorkspace : kNextWorkspace);
     const base::TimeTicks give_up = base::TimeTicks::Now() + base::Seconds(5);
     base::TimeTicks gone;
@@ -1207,7 +1255,7 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
             base::TimeTicks::Now() < gone + base::Milliseconds(400))) {
       NSWindow* going = NSWindowOf(from);
       NSWindow* arriving = NSWindowOf(coming);
-      if (going.visible && arriving.visible) {
+      if (!stays && going.visible && arriving.visible) {
         EXPECT_GT(arriving.orderedIndex, going.orderedIndex);
         EXPECT_EQ(going.animationBehavior, NSWindowAnimationBehaviorNone);
         EXPECT_EQ(arriving.animationBehavior, NSWindowAnimationBehaviorNone);
@@ -1240,7 +1288,9 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
         SaveBitmap(pixels, "switch-" + base::NumberToString(frames));
       }
       ++frames;
-      if (gone.is_null() && !going.visible) {
+      if (gone.is_null() &&
+          (stays ? WorkspaceWindow::From(from)->workspace() == to
+                 : !going.visible)) {
         gone = base::TimeTicks::Now();
       }
     }

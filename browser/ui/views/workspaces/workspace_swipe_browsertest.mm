@@ -1,5 +1,7 @@
 // Copyright 2026 The uw Authors. All rights reserved.
 
+#include "uw/browser/ui/views/workspaces/workspace_swipe.h"
+
 #import <AppKit/AppKit.h>
 
 #include <algorithm>
@@ -45,12 +47,12 @@
 #include "net/http/http_status_code.h"
 #include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/base_window.h"
 #include "ui/base/idle/idle.h"
 #include "ui/base/idle/scoped_set_idle_state.h"
 #include "ui/base/page_transition_types.h"
-#include "third_party/skia/include/core/SkBitmap.h"
-#include "third_party/skia/include/core/SkColor.h"
 #include "ui/compositor/layer.h"
 #include "ui/events/base_event_utils.h"
 #include "ui/events/event.h"
@@ -68,10 +70,10 @@
 #include "ui/views/window/non_client_view.h"
 #include "url/gurl.h"
 #include "uw/browser/tab_organization/commands.h"
+#include "uw/browser/tab_organization/one_tab_list.h"
 #include "uw/browser/tab_organization/window_screenshot.h"
 #include "uw/browser/ui/glass/glass.h"
 #include "uw/browser/ui/views/tab_organization/window_commands.h"
-#include "uw/browser/ui/views/workspaces/workspace_swipe.h"
 #include "uw/browser/ui/views/workspaces/workspace_switcher.h"
 #include "uw/browser/workspaces/workspace_list.h"
 #include "uw/browser/workspaces/workspace_theme.h"
@@ -123,6 +125,18 @@ class WorkspaceSwipeBrowserTest : public headless::HeadlessModeBrowserTest {
     for (WorkspaceWindow* window : group) {
       if (!window->hidden()) {
         return window->window();
+      }
+    }
+    return nullptr;
+  }
+
+  // The hidden window for `workspace` that `window` switches to, once it is
+  // open. Null until then.
+  static BrowserWindowInterface* PartnerOf(BrowserWindowInterface* window,
+                                           const std::string& workspace) {
+    for (WorkspaceWindow* partner : WorkspaceWindow::From(window)->Partners()) {
+      if (partner->workspace() == workspace) {
+        return partner->window();
       }
     }
     return nullptr;
@@ -480,8 +494,6 @@ IN_PROC_BROWSER_TEST_F(WorkspaceSwipeBrowserTest,
 IN_PROC_BROWSER_TEST_F(WorkspaceSwipeBrowserTest,
                        AWorkspaceWithMoreTabsSlidesInWithAllOfThem) {
   const std::string reading = AddWorkspace("Reading", browser()->GetProfile());
-  RunWindowCommand(browser(), kNextWorkspace);
-  BrowserWindowInterface* partner = WaitForShown(browser(), reading);
   TabStripRegionView* region =
       BrowserView::GetBrowserViewForBrowser(browser())->tab_strip_view();
   const int tab =
@@ -489,6 +501,9 @@ IN_PROC_BROWSER_TEST_F(WorkspaceSwipeBrowserTest,
           ->GetTabAnchorView(
               browser()->GetTabStripModel()->GetActiveTab()->GetHandle())
           ->height();
+  const int height = region->GetTabStripView()->height();
+  RunWindowCommand(browser(), kNextWorkspace);
+  BrowserWindowInterface* partner = WaitForShown(browser(), reading);
   for (int i = 0; i < 4; ++i) {
     chrome::AddTabAt(partner->GetBrowserForMigrationOnly(), GURL("about:blank"),
                      -1, true);
@@ -496,13 +511,12 @@ IN_PROC_BROWSER_TEST_F(WorkspaceSwipeBrowserTest,
   views::View* partner_strip = BrowserView::GetBrowserViewForBrowser(partner)
                                    ->tab_strip_view()
                                    ->GetTabStripView();
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    return partner_strip->height() >=
-           region->GetTabStripView()->height() + 4 * tab;
-  }));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return partner_strip->height() >= height + 4 * tab; }));
   RunWindowCommand(partner, kPreviousWorkspace);
   WaitForShown(browser(), work_);
-  const gfx::ImageSkia& coming = SwipeOf(partner)->picture();
+  const gfx::ImageSkia& coming =
+      SwipeOf(PartnerOf(browser(), reading))->picture();
   ASSERT_GT(coming.height(), region->GetTabStripView()->height());
 
   MoveFingers(browser(), -SidebarWidth(browser()) * 0.45f);
@@ -533,11 +547,14 @@ IN_PROC_BROWSER_TEST_F(WorkspaceSwipeBrowserTest,
                        PastHalfwayTheOtherWorkspaceLands) {
   const std::string reading = AddWorkspace("Reading", browser()->GetProfile());
   BrowserWindowInterface* shown = SwipeToNext(browser(), reading);
-  ASSERT_NE(shown, browser());
-  EXPECT_TRUE(WorkspaceWindow::From(browser())->hidden());
-  EXPECT_FALSE(SwipeOf(browser())->sliding());
-  // The window left keeps a picture of its sidebar for the next swipe.
-  EXPECT_FALSE(SwipeOf(browser())->picture().isNull());
+  EXPECT_FALSE(SwipeOf(shown)->sliding());
+  // The hidden window that keeps the workspace left has a picture of its
+  // sidebar for the next swipe.
+  BrowserWindowInterface* left = PartnerOf(shown, work_);
+  ASSERT_TRUE(left);
+  EXPECT_TRUE(WorkspaceWindow::From(left)->hidden());
+  EXPECT_FALSE(SwipeOf(left)->sliding());
+  EXPECT_FALSE(SwipeOf(left)->picture().isNull());
   ui::Layer* page =
       BrowserView::GetBrowserViewForBrowser(shown)
           ->multi_contents_view()
@@ -559,6 +576,7 @@ IN_PROC_BROWSER_TEST_F(WorkspaceSwipeBrowserTest,
       partner->GetTabStripModel()->GetActiveWebContents(), article));
   WorkspaceWindow::From(partner)->Switch(work_);
   WaitForShown(partner, work_);
+  partner = PartnerOf(browser(), reading);
   content::WebContents* page = Unload(partner);
   ASSERT_TRUE(SwipeOf(partner)->picture().isNull());
 
@@ -589,8 +607,9 @@ IN_PROC_BROWSER_TEST_F(WorkspaceSwipeBrowserTest,
   EXPECT_EQ(ShownOf(browser()), browser());
 
   // A full swipe brings it up, seen.
-  EXPECT_EQ(SwipeToNext(browser(), reading), partner);
-  EXPECT_TRUE(Seen(partner));
+  BrowserWindowInterface* shown = SwipeToNext(browser(), reading);
+  EXPECT_EQ(shown->GetTabStripModel()->GetActiveWebContents(), page);
+  EXPECT_TRUE(Seen(shown));
 }
 
 IN_PROC_BROWSER_TEST_F(WorkspaceSwipeBrowserTest,
@@ -679,12 +698,14 @@ IN_PROC_BROWSER_TEST_F(WorkspaceSwipeBrowserTest,
   ASSERT_TRUE(content::WaitForLoadStop(shown));
   RunWindowCommand(partner, kPreviousWorkspace);
   WaitForShown(browser(), work_);
-  content::WebContents* page = Unload(partner);
+  content::WebContents* page = Unload(PartnerOf(browser(), reading));
 
   RunWindowCommand(browser(), kNextWorkspace);
   again.WaitForRequest();
   ASSERT_TRUE(base::test::RunUntil([&] {
-    return ShownOf(browser()) == partner && SwipeOf(partner)->has_cover();
+    partner = ShownOf(browser());
+    return WorkspaceWindow::From(partner)->workspace() == reading &&
+           SwipeOf(partner)->has_cover();
   }));
   base::RunLoop wait;
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
@@ -779,8 +800,8 @@ IN_PROC_BROWSER_TEST_F(WorkspaceSwipeBrowserTest,
                      ui::EventTimeForNow(), ui::EF_LEFT_MOUSE_BUTTON, 0));
   EXPECT_TRUE(SwipeOf(shown)->sliding());
   WaitForShown(browser(), work_);
-  // Both windows have slid away once, so each has a picture for the next.
-  EXPECT_FALSE(SwipeOf(shown)->picture().isNull());
+  // Both workspaces have slid away once, so each has a picture for the next.
+  EXPECT_FALSE(SwipeOf(PartnerOf(browser(), reading))->picture().isNull());
 }
 
 IN_PROC_BROWSER_TEST_F(WorkspaceSwipeBrowserTest,
@@ -800,7 +821,7 @@ IN_PROC_BROWSER_TEST_F(WorkspaceSwipeBrowserTest,
                        TheSecondSwipeShowsThePictureOfTheWindowLeft) {
   const std::string reading = AddWorkspace("Reading", browser()->GetProfile());
   BrowserWindowInterface* shown = SwipeToNext(browser(), reading);
-  ASSERT_FALSE(SwipeOf(browser())->picture().isNull());
+  ASSERT_FALSE(SwipeOf(PartnerOf(shown, work_))->picture().isNull());
   MoveFingers(shown, SidebarWidth(shown) * 0.5f);
   WorkspaceSwipe* swipe = SwipeOf(shown);
   ASSERT_TRUE(base::test::RunUntil([&] { return swipe->shows_slide(); }));
@@ -931,7 +952,7 @@ IN_PROC_BROWSER_TEST_F(WorkspaceSwipeBrowserTest, MANUAL_ASwipeInARealWindow) {
   BrowserWindowInterface* shown = WaitForShown(browser(), reading);
   RunWindowCommand(shown, kPreviousWorkspace);
   WaitForShown(browser(), work_);
-  ASSERT_FALSE(SwipeOf(shown)->picture().isNull());
+  ASSERT_FALSE(SwipeOf(PartnerOf(browser(), reading))->picture().isNull());
 
   const float width = SidebarWidth(browser());
   WorkspaceSwipe* swipe = SwipeOf(browser());
@@ -957,7 +978,7 @@ IN_PROC_BROWSER_TEST_F(WorkspaceSwipeBrowserTest, MANUAL_ASwipeInARealWindow) {
   Theme black;
   black.brightness = 0;
   SetThemeOfWindow(shown, black);
-  SetThemeOfWindow(browser(), black);
+  SetThemeOfWindow(PartnerOf(shown, work_), black);
   RunWindowCommand(shown, kPreviousWorkspace);
   WaitForShown(browser(), work_);
   base::RunLoop settle;
@@ -1011,17 +1032,6 @@ class WorkspaceReadyBrowserTest : public WorkspaceSwipeBrowserTest {
   void TearDown() override {
     WorkspaceSwipeBrowserTest::TearDown();
     WorkspaceSwipe::GetReadyInTestsForTesting(false);
-  }
-
-  // `window`'s partner for `workspace`, once it is open. Null until then.
-  static BrowserWindowInterface* PartnerOf(BrowserWindowInterface* window,
-                                           const std::string& workspace) {
-    for (WorkspaceWindow* partner : WorkspaceWindow::From(window)->Partners()) {
-      if (partner->workspace() == workspace) {
-        return partner->window();
-      }
-    }
-    return nullptr;
   }
 
   // Waits until `window`'s partner for `workspace` is ready behind it: its
@@ -1153,12 +1163,14 @@ IN_PROC_BROWSER_TEST_F(WorkspaceReadyBrowserTest,
   ASSERT_EQ(first->GetTabStripModel()->count(), 1);
   WorkspaceWindow::From(first)->Switch(work_);
   WaitForShown(first, work_);
+  first = PartnerOf(browser(), reading);
 
   BrowserWindowInterface* opened = OpenWindowFrom(browser());
   ASSERT_TRUE(opened);
   ASSERT_EQ(WorkspaceWindow::From(opened)->workspace(), work_);
   BrowserWindowInterface* second = WaitForReady(opened, reading);
-  ASSERT_NE(second, first);
+  // With one list, all windows share the hidden one.
+  ASSERT_EQ(second == first, OneTabList());
   EXPECT_TRUE(base::test::RunUntil([&] {
     return first->GetTabStripModel()->count() == 1 &&
            second->GetTabStripModel()->count() == 1;
@@ -1184,11 +1196,12 @@ IN_PROC_BROWSER_TEST_F(WorkspaceReadyBrowserTest,
   ASSERT_EQ(first->GetTabStripModel()->count(), kTabs);
   WorkspaceWindow::From(first)->Switch(work_);
   WaitForShown(first, work_);
+  first = PartnerOf(browser(), reading);
 
   BrowserWindowInterface* opened = OpenWindowFrom(browser());
   ASSERT_TRUE(opened);
   BrowserWindowInterface* second = WaitForReady(opened, reading);
-  ASSERT_NE(second, first);
+  ASSERT_EQ(second == first, OneTabList());
   EXPECT_GE(second->GetTabStripModel()->count(), kTabs);
   EXPECT_EQ(second->GetTabStripModel()->GetActiveWebContents()->GetVisibleURL(),
             GURL(kArticle));

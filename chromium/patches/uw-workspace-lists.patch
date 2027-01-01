@@ -1,0 +1,313 @@
+diff --git a/chrome/browser/actor/tools/tab_management_tool.cc b/chrome/browser/actor/tools/tab_management_tool.cc
+index 5e36627..b212ceb 100644
+--- a/chrome/browser/actor/tools/tab_management_tool.cc
++++ b/chrome/browser/actor/tools/tab_management_tool.cc
+@@ -216,7 +216,8 @@ void TabManagementTool::OnTabStripModelChanged(
+   // Handle successful tab activation.
+   if (action_ == kActivate &&
+       change.type() == TabStripModelChange::kSelectionOnly) {
+-    if (selection.active_tab_changed() &&
++    // uw: a window that leaves a shared list has no tab.
++    if (selection.active_tab_changed() && selection.new_tab &&
+         *target_tab_ == selection.new_tab->GetHandle()) {
+       PostResponseTask(std::move(callback_), MakeOkResult());
+     }
+diff --git a/chrome/browser/ui/browser.cc b/chrome/browser/ui/browser.cc
+index af2fa6b..5913c7f 100644
+--- a/chrome/browser/ui/browser.cc
++++ b/chrome/browser/ui/browser.cc
+@@ -792,6 +792,10 @@ void Browser::OnActiveTabChanged(const TabStripModelChange& change,
+   }
+ 
+   if (tab_strip_model_->empty()) {
++    // uw: the last tab's page may have been in another window.
++    if (HasFindBarController()) {
++      CreateOrGetFindBarController()->ChangeWebContents(nullptr);
++    }
+     return;
+   }
+ 
+diff --git a/chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_model_listener.cc b/chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_model_listener.cc
+index d16cdc4..154b246 100644
+--- a/chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_model_listener.cc
++++ b/chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_model_listener.cc
+@@ -177,9 +177,8 @@ void SavedTabGroupModelListener::OnTabStripModelChanged(
+       return;
+     }
+     case TabStripModelChange::kSelectionOnly: {
+-      if (selection.active_tab_changed()) {
+-        CHECK(selection.new_tab)
+-            << "Selection change detected but no new tab was selected.";
++      // uw: a window that leaves a shared list has no tab.
++      if (selection.active_tab_changed() && selection.new_tab) {
+         service_->OnTabSelected(
+             /*group_id=*/selection.new_tab->GetGroup(),
+             /*tab_id=*/selection.new_tab->GetHandle().raw_value(),
+diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
+index 34d8ab9..a424870 100644
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -459,6 +459,10 @@ void TabStripModel::UseList(scoped_refptr<SharedList> list) {
+   contents_data_ = list->tabs.get();
+   group_model_ = list->groups.get();
+   list_ = std::move(list);
++  TakePlaceInList();
++}
++
++void TabStripModel::TakePlaceInList() {
+   list_->models.insert(stands_by_
+                            ? list_->models.end()
+                            : std::ranges::find(list_->models, true,
+@@ -468,6 +472,21 @@ void TabStripModel::UseList(scoped_refptr<SharedList> list) {
+                        this);
+ }
+ 
++void TabStripModel::SetStandsBy(bool stands_by) {
++  if (stands_by_ == stands_by) {
++    return;
++  }
++  stands_by_ = stands_by;
++  const TabStripModel* const led = list_->models.front();
++  std::erase(list_->models, this);
++  TakePlaceInList();
++  if (TabStripModel* const leader = list_->models.front(); leader != led) {
++    for (TabStripModelObserver& observer : leader->observers_) {
++      observer.OnLeadsList(leader);
++    }
++  }
++}
++
+ void TabStripModel::InvalidateSelections() {
+   for (TabStripModel* model : list_->models) {
+     model->selection_model_.InvalidateListSelectionModel(
+@@ -707,16 +726,28 @@ void TabStripModel::JoinList(TabStripModel* other) {
+   OnChange(TabStripModelChange(), selection);
+ }
+ 
++void TabStripModel::ShowListOf(TabStripModel* other, tabs::TabInterface* tab) {
++  CHECK_NE(list_, other->list_);
++  CHECK_NE(other->GetIndexOfTab(tab), kNoTab);
++  MoveToList(other->list_, tab);
++}
++
+ void TabStripModel::LeaveList() {
+-  CHECK(SharesList());
+   closing_all_ = true;
++  auto own = base::MakeRefCounted<SharedList>();
++  if (group_model_) {
++    own->groups = std::make_unique<TabGroupModel>();
++  }
++  MoveToList(std::move(own), nullptr);
++}
++
++void TabStripModel::MoveToList(scoped_refptr<SharedList> list,
++                               tabs::TabInterface* selected) {
++  CHECK(SharesList());
+   const std::vector<TabStripModel*> others = OtherModels();
+   const bool led = LeadsList();
+   TabStripSelectionChange selection(GetActiveTab(),
+                                     selection_model_.GetListSelectionModel());
+-  for (TabStripModelObserver& observer : observers_) {
+-    observer.OnListWillBeReplaced(this);
+-  }
+   const auto shown = std::ranges::find_if(others, [](TabStripModel* model) {
+     BrowserWindowInterface* window =
+         model->delegate_->GetBrowserWindowInterface();
+@@ -724,6 +755,8 @@ void TabStripModel::LeaveList() {
+   });
+   TabStripModel* const heir = shown == others.end() ? others.front() : *shown;
+   {
++    // While this window still has its rows, which the heir's title asks about
++    // until its selected tab's page has come.
+     ReentrancyCheck reentrancy_check(&list_->changing);
+     for (tabs::TabInterface* tab : contents_data_->GetTabsRecursive()) {
+       if (HoldsPage(tab)) {
+@@ -731,21 +764,26 @@ void TabStripModel::LeaveList() {
+       }
+     }
+   }
++  for (TabStripModelObserver& observer : observers_) {
++    observer.OnListWillBeReplaced(this);
++  }
+   selection_model_.Clear();
+-  auto own = base::MakeRefCounted<SharedList>();
+-  if (group_model_) {
+-    own->groups = std::make_unique<TabGroupModel>();
++  UseList(std::move(list));
++  if (selected) {
++    SetSelectedTab(selection_model_, selected);
+   }
+-  UseList(std::move(own));
+   {
+     ReentrancyCheck reentrancy_check(&list_->changing);
+     TellListReplaced();
+-    selection.new_tab = nullptr;
+-    selection.new_contents = nullptr;
+-    selection.new_model = ui::ListSelectionModel();
++    selection.new_tab = selected;
++    selection.new_contents = selected ? selected->GetContents() : nullptr;
++    selection.new_model = selected ? selection_model_.GetListSelectionModel()
++                                   : ui::ListSelectionModel();
+     OnChange(TabStripModelChange(), selection);
+-    for (TabStripModelObserver& observer : observers_) {
+-      observer.TabStripEmpty();
++    if (!selected) {
++      for (TabStripModelObserver& observer : observers_) {
++        observer.TabStripEmpty();
++      }
+     }
+   }
+   if (led) {
+@@ -872,6 +910,10 @@ std::unique_ptr<content::WebContents> TabStripModel::DiscardWebContents(
+   CHECK_NE(index, kNoTab);
+ 
+   FixOpeners(index);
++  if (active_index() == index) {
++    // Before its page is another one, so that observers hear of each once.
++    TakeShownPages(/*chosen=*/false);
++  }
+ 
+   TabStripSelectionChange selection(GetActiveTab(),
+                                     selection_model().GetListSelectionModel());
+diff --git a/chrome/browser/ui/tabs/tab_strip_model.h b/chrome/browser/ui/tabs/tab_strip_model.h
+index cdb6026..54207b7 100644
+--- a/chrome/browser/ui/tabs/tab_strip_model.h
++++ b/chrome/browser/ui/tabs/tab_strip_model.h
+@@ -263,6 +263,9 @@ class TabStripModel {
+   // Puts this window's tabs at the end of `other`'s list, and shows that list
+   // from then on.
+   void JoinList(TabStripModel* other);
++  // Shows `other`'s list in place of this window's, with `tab` of it selected.
++  // Another window has to show this one's list, and takes over its pages.
++  void ShowListOf(TabStripModel* other, tabs::TabInterface* tab);
+   // Whether another window shows the same list, and whether `other` does.
+   bool SharesList() const;
+   bool SharesListWith(const TabStripModel* other) const;
+@@ -277,9 +280,9 @@ class TabStripModel {
+   bool IsFollowing() const;
+   // Takes `tab`'s page from the window that has it.
+   void TakePage(tabs::TabInterface* tab);
+-  // Set before a window that stands by, hidden, joins a list. It never leads
+-  // the list while another window shows it, and takes no page on its own.
+-  void set_stands_by(bool stands_by) { stands_by_ = stands_by; }
++  // Set on a window that stands by, hidden, while another shows its list. It
++  // does not lead the list then, and takes no page on its own.
++  void SetStandsBy(bool stands_by);
+ 
+   // Basic API /////////////////////////////////////////////////////////////////
+ 
+@@ -1560,10 +1563,14 @@ class TabStripModel {
+   bool stands_by_ = false;
+ 
+   void UseList(scoped_refptr<SharedList> list);
++  // Puts this model in its place among those that share the list.
++  void TakePlaceInList();
+   void TellListReplaced();
+-  // Leaves a shared list as this window closes. The other windows take over
+-  // the pages it has.
++  // Leaves a shared list as this window closes.
+   void LeaveList();
++  // Leaves a shared list for `list`, with `selected` of it selected, if any.
++  // The windows left on the old one take over the pages this one has.
++  void MoveToList(scoped_refptr<SharedList> list, tabs::TabInterface* selected);
+   std::vector<TabStripModel*> OtherModels() const;
+   // Runs `notify` for each observer of each window on the list, this one's
+   // first.
+diff --git a/chrome/browser/ui/tabs/tab_strip_model_observer.h b/chrome/browser/ui/tabs/tab_strip_model_observer.h
+index 6fe5471..5fa9ebe 100644
+--- a/chrome/browser/ui/tabs/tab_strip_model_observer.h
++++ b/chrome/browser/ui/tabs/tab_strip_model_observer.h
+@@ -223,7 +223,9 @@ struct TabStripSelectionChange {
+     // it's the same tab with different contents. Some observers want to
+     // treat tab discarding as a selection change, e.g. to update their
+     // observations.
+-    return old_contents != new_contents;
++    // uw: a window whose page another one took has no old contents, though it
++    // may go from that tab to none.
++    return old_contents != new_contents || old_tab != new_tab;
+   }
+ 
+   bool selection_changed() const {
+diff --git a/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
+index 356cfa0..ba5c947 100644
+--- a/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
+@@ -35,7 +35,9 @@
+ #include "ui/display/screen.h"
+ #include "ui/views/view_class_properties.h"
+ #include "ui/views/view_utils.h"
++#include "uw/browser/tab_organization/one_tab_list.h"
+ #include "uw/browser/ui/views/workspaces/workspace_drop.h"
++#include "uw/browser/workspaces/workspace_window.h"
+ 
+ BaseTabStripRegionView::BaseTabStripRegionView(
+     BrowserView* browser_view,
+@@ -110,6 +112,14 @@ void BaseTabStripRegionView::InitializeTabStrip() {
+   root_node_->SetController(tab_strip_controller_.get());
+ 
+   root_node_->Init();
++  // uw: a strip made for another list of tabs starts scrolled to the selected
++  // tab. The user did not select it now, so its folded task stays folded.
++  if (const tabs::TabInterface* active_tab = tab_strip_model->GetActiveTab();
++      active_tab && uw::OneTabList()) {
++    is_first_window_presentation_ = false;
++    tab_strip_view_->set_selected(active_tab->GetHandle());
++    tab_strip_view_->OnTabChanged(active_tab);
++  }
+ 
+   new_tab_button_pressed_start_time_ = std::nullopt;
+   on_children_added_subscription_ =
+@@ -537,6 +547,18 @@ void BaseTabStripRegionView::OnActiveTabChanged(
+     hover_card_controller_->UpdateHoverCard(
+         nullptr, TabSlotController::HoverCardUpdateType::kSelectionChanged);
+   }
++  if (tab_strip_view_ && active_tab && uw::OneTabList()) {
++    // uw: a page that moves into the selected tab leaves the tabs scrolled as
++    // they are.
++    if (tab_strip_view_->selected() == active_tab->GetHandle()) {
++      return;
++    }
++    // uw: the user did not select what a hidden window does, so its folded task
++    // stays folded in every window.
++    if (uw::WorkspaceWindow::IsHidden(browser_view_->browser())) {
++      tab_strip_view_->set_selected(active_tab->GetHandle());
++    }
++  }
+   if (tab_strip_view_ && !is_first_window_presentation_) {
+     tab_strip_view_->OnTabChanged(active_tab);
+   }
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
+index e60c2c7..81f215e 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
+@@ -408,6 +408,11 @@ void TabStripView::ScrollToFitViews(views::View* view1, views::View* view2) {
+   }
+ }
+ 
++void TabStripView::ScrollTo(const gfx::PointF& offset) {
++  EnableOverflowVisuals(unpinned_tabs_scroll_view_);
++  unpinned_tabs_scroll_view_->ScrollToOffset(offset);
++}
++
+ void TabStripView::RecordMousePressedInTab() {
+   if (mouse_entered_tabstrip_time_.has_value() &&
+       !has_reported_time_mouse_entered_to_switch_) {
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.h b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
+index 7692480..c15f0b1 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
+@@ -47,6 +47,14 @@ class TabStripView final : public views::View,
+     return unpinned_tabs_scroll_view_;
+   }
+ 
++  // uw: the tab selected last. One set here counts as selected before, so its
++  // folded task stays folded.
++  const tabs::TabHandle& selected() const { return uw_selected_; }
++  void set_selected(const tabs::TabHandle& tab) { uw_selected_ = tab; }
++  // uw: scrolls the unpinned tabs to `offset`, in place of a scroll to a tab
++  // that is still on its way.
++  void ScrollTo(const gfx::PointF& offset);
++
+   void SetCollapsedState(bool is_collapsed);
+   void SetIsAnimatingSize(bool is_animating);
+ 

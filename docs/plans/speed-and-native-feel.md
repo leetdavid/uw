@@ -187,9 +187,42 @@ Timed with 50 tabs and the ordinary build, in the Windows VM and on the Mac mini
 Agreed on 2026-12-31. [ADR 0037](../adr/0037-windows-on-a-workspace-share-chromiums-tab-list.md) has the decision behind them. Each lands on `main` behind the switch `UwOneTabList`, off by default, and turning the switch on or off loses no tab.
 
 1. Windows on a workspace share its list. This covers closing a window, pins, restarts, "Open here", and telling extensions and Chromium's tab counts about each tab once. A hidden window keeps the list of a workspace no window shows, as the last window on a workspace does today. A split view then shows in every window on its workspace, as agreed for T335. Done when uw's shared-tab tests pass with the switch on.
-2. One spare window for each open profile, with the current workspace's sidebar drawn, made again once the user pauses. Done when Cmd+N keeps to 100 ms.
-3. One window switches between its profile's workspaces by changing lists with the hidden window. The swipe still follows the fingers. A workspace on another profile still swaps the window. Done when a switch keeps to 100 ms.
+2. A spare window for the workspace in front, with its sidebar drawn, made again once the user pauses. Done when Cmd+N keeps to 100 ms.
+3. One window switches between its profile's workspaces by showing the hidden window's list. The swipe still follows the fingers, and each sidebar comes back scrolled as it was. A workspace on another profile still swaps the window. Done when a switch keeps to 100 ms.
 4. On by default after a week without problems. The code that keeps copies in step is then deleted.
+
+With the switch on, some things change for the user. Help describes them once it is on by default.
+
+- A split view shows in every window on its workspace.
+- "Move Tab to Another Window" lists no window on the same workspace, since those have the tab already.
+- An unused new tab closes when its window goes to another workspace, unless it is the workspace's only tab.
+- Cmd+Shift+T brings back tabs, and no window, since closing a window closes no tab.
+- A click on a notification from a page in a workspace no window shows switches the window used last to that workspace.
+
+### The steps, timed
+
+Timed on 2026-12-31 with the ordinary build on the owner's PC, set up as [above](#timed-on-windows), with the switch off and on. Three runs of 4 windows and 10 workspace switches: the middle run's median, with the slowest of all in brackets.
+
+| Action | Off | On | Limit |
+| --- | --- | --- | --- |
+| Open a window, first frame | 249 ms (272) | 83 ms (95) | 100 ms |
+| Open a window, command bar | 170 ms (180) | 112 ms (130) | |
+| Switch workspace, first frame | 235 ms (237) | 82 ms (93) | 100 ms |
+| Switch to a loaded tab | 13 ms (16) | 13 ms (16) | 50 ms |
+| Close a tab | 16 ms (20) | 15 ms (18) | 50 ms |
+
+- The command bar is a window of its own. It opened before the new window's first frame and held that up by about 15 ms, so 2 of 12 windows were over the limit. It now opens right after.
+- Most of what is left of opening a window is its first drawing. The spare window has its sidebar laid out, but nothing drawn and no graphics surface until it shows. The trial's 27 ms was for one that had been on screen before. Keeping it drawn is the next thing to try if the limit gets tighter.
+
+The Mac mini ran the same on 2027-01-01, while macOS held it to about a fifth of its speed because of its heat. The limits are for a Mac at full speed, so these times only show what the list saves there:
+
+| Action | Off | On |
+| --- | --- | --- |
+| Open a window, first frame | 537 ms (617) | 179 ms (229) |
+| Open a window, command bar | 387 ms (475) | 234 ms (297) |
+| Switch workspace, first frame | 249 ms (263) | 159 ms (198) |
+| Switch to a loaded tab | 53 ms (62) | 48 ms (59) |
+| Close a tab | 79 ms (121) | 67 ms (111) |
 
 ## The optimized build
 

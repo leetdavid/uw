@@ -1254,9 +1254,21 @@ IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
 
   chrome::MoveTabsToExistingWindow(
       first, partner, {first->tab_strip_model()->GetIndexOfTab(mail)});
-  Browser* other = partner->GetBrowserForMigrationOnly();
+  // The other workspace shows, and has the page alone.
+  Browser* other = nullptr;
   ASSERT_TRUE(base::test::RunUntil([&] {
-    return TabAt(other, kMail) && !TabAt(first, kMail) && !TabAt(second, kMail);
+    other = nullptr;
+    for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+      Browser* const browser = window->GetBrowserForMigrationOnly();
+      const bool has_it = TabAt(browser, kMail);
+      if (has_it != (WorkspaceWindow::From(window)->workspace() == personal)) {
+        return false;
+      }
+      if (has_it && !WorkspaceWindow::IsHidden(window)) {
+        other = browser;
+      }
+    }
+    return other != nullptr;
   }));
   EXPECT_TRUE(IsLiveIn(other, TabAt(other, kMail)));
 }
@@ -1878,6 +1890,7 @@ IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
   ASSERT_TRUE(ui_test_utils::NavigateToURL(first, GURL(kMail)));
   Open(first, kIssues);
   WorkspaceList& list = WorkspaceList::Get();
+  const std::string work = WorkspaceWindow::From(first)->workspace();
   const std::string personal = list.Add(
       "Personal", std::string(list.UnusedIcon()), profile->GetBaseName());
   BrowserWindowInterface* partner = nullptr;
@@ -1888,18 +1901,24 @@ IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
                      &partner));
   ASSERT_TRUE(base::test::RunUntil([&] {
     return partner && partner->GetWindow()->IsVisible() &&
-           !first->GetWindow()->IsVisible();
+           (partner == first || !first->GetWindow()->IsVisible());
   }));
   const std::vector<BrowserWindowInterface*> known =
       GetAllBrowserWindowInterfaces();
   chrome::ExecuteCommand(partner->GetBrowserForMigrationOnly(), IDC_NEW_WINDOW);
   ASSERT_TRUE(base::test::RunUntil([&] { return NewWindow(known); }));
 
-  // Closing the partner closes its group, and the first window is the last
-  // on its workspace.
+  // Closing the partner closes its group, and the hidden window is the last
+  // on the first workspace.
   partner->GetWindow()->Close();
   ASSERT_TRUE(base::test::RunUntil([&] {
-    return !IsOpen(partner) && WorkspaceWindow::From(first)->keeper();
+    return !IsOpen(partner) &&
+           std::ranges::any_of(
+               GetAllBrowserWindowInterfaces(),
+               [&](BrowserWindowInterface* window) {
+                 const auto* self = WorkspaceWindow::From(window);
+                 return self && self->keeper() && self->workspace() == work;
+               });
   }));
   base::RunLoop().RunUntilIdle();
 }
@@ -1933,7 +1952,7 @@ IN_PROC_BROWSER_TEST_P(SharedTabsBrowserTest,
   Browser* window = nullptr;
   ASSERT_TRUE(base::test::RunUntil([&] {
     window = opened ? opened->GetBrowserForMigrationOnly() : nullptr;
-    return window && !IsOpen(kept) && TabAt(window, kMail) &&
+    return window && (OneTabList() || !IsOpen(kept)) && TabAt(window, kMail) &&
            TabAt(window, kIssues);
   }));
   SelectByClick(window, TabAt(window, kIssues));

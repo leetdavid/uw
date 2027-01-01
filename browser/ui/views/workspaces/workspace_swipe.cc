@@ -43,6 +43,7 @@
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/animation/animation_builder.h"
@@ -706,11 +707,13 @@ void WorkspaceSwipe::ShowSlide() {
 
 void WorkspaceSwipe::HideTabsUnderSlide(bool hide) {
   if (!hide) {
-    for (views::View* view : layered_) {
-      view->DestroyLayer();
+    for (const auto& layered : layered_) {
+      if (views::View* view = layered->view()) {
+        view->DestroyLayer();
+      }
     }
-    for (views::View* view : hidden_) {
-      if (view->layer()) {
+    for (const auto& hidden : hidden_) {
+      if (views::View* view = hidden->view(); view && view->layer()) {
         view->layer()->SetOpacity(1);
       }
     }
@@ -737,10 +740,10 @@ void WorkspaceSwipe::HideTabsUnderSlide(bool hide) {
     if (!area->layer()) {
       area->SetPaintToLayer();
       area->layer()->SetFillsBoundsOpaquely(false);
-      layered_.push_back(area);
+      layered_.push_back(std::make_unique<views::ViewTracker>(area));
     }
     area->layer()->SetOpacity(0);
-    hidden_.push_back(area);
+    hidden_.push_back(std::make_unique<views::ViewTracker>(area));
   }
 }
 
@@ -909,32 +912,85 @@ void WorkspaceSwipe::ArriveIfReady() {
 
 void WorkspaceSwipe::SwitchTo(gfx::ImageSkia page,
                               BrowserWindowInterface* partner) {
+  // The window that will show the workspace: the other one, or this one once it
+  // has taken the other's list. The page it shows now stays over the one that
+  // comes.
+  WorkspaceWindow* self = WorkspaceWindow::From(window_);
+  const bool stays = self->ChangesListFor(target_);
+  WorkspaceSwipe* swipe = stays ? this : From(partner);
   base::WeakPtr<WorkspaceSwipe> other;
-  if (WorkspaceSwipe* swipe = From(partner); swipe && swipe != this) {
+  if (swipe && partner != window_.get()) {
     swipe->CoverPage(page);
     other = swipe->weak_factory_.GetWeakPtr();
   }
+  base::OnceClosure took_list;
+  if (WorkspaceSwipe* coming = stays ? From(partner) : nullptr) {
+    took_list =
+        base::BindOnce(&WorkspaceSwipe::OnTookList, weak_factory_.GetWeakPtr(),
+                       coming->TabsScroll(), self->workspace(), TabsScroll());
+  }
   // The other window draws under this one, with the cover, before it comes
   // to the front; until then this window keeps the slide where it landed.
-  const bool switching = WorkspaceWindow::From(window_)->Switch(
-      target_, base::BindOnce(
-                   [](base::WeakPtr<WorkspaceSwipe> self,
-                      base::WeakPtr<WorkspaceSwipe> other,
-                      BrowserWindowInterface* shown) {
-                     if (other) {
-                       other->UncoverPage();
-                     }
-                     if (self) {
-                       self->Reset();
-                     }
-                   },
-                   weak_factory_.GetWeakPtr(), other));
+  const bool switching = self->Switch(
+      target_,
+      base::BindOnce(
+          [](base::WeakPtr<WorkspaceSwipe> self,
+             base::WeakPtr<WorkspaceSwipe> other, base::OnceClosure took_list,
+             BrowserWindowInterface* shown) {
+            if (took_list) {
+              std::move(took_list).Run();
+            }
+            if (other) {
+              other->UncoverPage();
+            }
+            if (self) {
+              self->Reset();
+            }
+          },
+          weak_factory_.GetWeakPtr(), other, std::move(took_list)));
   if (!switching) {
     if (other) {
       other->OnUncovered();
     }
     Reset();
   }
+}
+
+void WorkspaceSwipe::OnTookList(float coming,
+                                const std::string& left,
+                                float leaving) {
+  ScrollTabs(coming);
+  WorkspaceWindow* kept = PartnerFor(left);
+  if (WorkspaceSwipe* other = kept ? From(kept->window()) : nullptr) {
+    other->picture_ = std::exchange(picture_, gfx::ImageSkia());
+    // It first selects the tab this window had.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&WorkspaceSwipe::ScrollTabs,
+                                  other->weak_factory_.GetWeakPtr(), leaving));
+  }
+}
+
+float WorkspaceSwipe::TabsScroll() const {
+  auto* tabs = views::AsViewClass<TabStripView>(TabStrip());
+  if (!tabs) {
+    return 0;
+  }
+  // A new strip scrolls to its selected tab as it is laid out.
+  tabs->GetWidget()->LayoutRootViewIfNecessary();
+  return tabs->unpinned_tabs_scroll_view()->CurrentOffset().y();
+}
+
+void WorkspaceSwipe::ScrollTabs(float to) {
+  auto* tabs = views::AsViewClass<TabStripView>(TabStrip());
+  if (!tabs || TabsScroll() == to) {
+    return;
+  }
+  const views::ScrollView* view = tabs->unpinned_tabs_scroll_view();
+  const float end = view->contents() ? view->contents()->height() -
+                                           view->GetVisibleRect().height()
+                                     : 0;
+  tabs->ScrollTo(gfx::PointF(0, std::clamp(to, 0.0f, std::max(end, 0.0f))));
+  OnSidebarChanged();
 }
 
 void WorkspaceSwipe::PlaceCover() {

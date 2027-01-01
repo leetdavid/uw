@@ -283,10 +283,12 @@ class AutomaticOrganizer : public TabStripModelObserver {
   void OnTabChangedAt(tabs::TabInterface* tab, TabChangeType type) override;
 
   // With shared tabs, the organizer of the first window on the workspace
-  // asks about every page of it, through each page's live page. The others
-  // pass it what they see and what they are asked to do, and keep track of
-  // what their pages show without asking, so one can take over when the
-  // first window closes. Null when no window has an organizer.
+  // asks about every page of it, through each page's live page. With one list,
+  // that is the hidden window, since the others may leave the list for another
+  // workspace's while an answer is on its way. The others pass it what they see
+  // and what they are asked to do, and keep track of what their pages show
+  // without asking, so one can take over when the first window closes. Null
+  // when no window has an organizer.
   AutomaticOrganizer* Leader() const;
   // Tells the sidebar of every window on the workspace. A move or a new task
   // goes on each window's changes, with `step`, the Undo step it made.

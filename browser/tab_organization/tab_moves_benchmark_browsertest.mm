@@ -13,6 +13,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/run_until.h"
+#include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "chrome/browser/headless/test/headless_mode_browsertest.h"
 #include "chrome/browser/profiles/profile.h"
@@ -199,12 +200,12 @@ class TabMovesBenchmarkBrowserTest : public headless::HeadlessModeBrowserTest {
     // tabs, and which shows the third workspace behind the first window.
     Browser* second = CreateBrowser(profile());
     PartnerFor(second, reading);
-    BrowserWindowInterface* second_errands = PartnerFor(second, errands);
-    EXPECT_TRUE(WorkspaceWindow::From(second)->Switch(errands));
-    EXPECT_TRUE(base::test::RunUntil([&] {
-      return second_errands->GetWindow()->IsVisible() &&
-             !second->GetWindow()->IsVisible();
-    }));
+    PartnerFor(second, errands);
+    base::test::TestFuture<BrowserWindowInterface*> shown;
+    EXPECT_TRUE(
+        WorkspaceWindow::From(second)->Switch(errands, shown.GetCallback()));
+    BrowserWindowInterface* second_errands = shown.Get();
+    EXPECT_TRUE(second_errands->GetWindow()->IsVisible());
     // Only the first window shows, as on the owner's screen. A minimized
     // window still counts when macOS is asked which window is where.
     [second_errands->GetWindow()->GetNativeWindow().GetNativeNSWindow()

@@ -129,6 +129,9 @@ class TabOrganizationController : public TabStripModelObserver,
   // window on the workspace keeps the workspace's tabs instead: it hides, and
   // its pages that are doing nothing unload. True when it stays.
   static bool KeepsWindow(BrowserWindowInterface* window);
+  // Unloads the idle pages of every workspace of `profile` once its last window
+  // closed, as closing each workspace's last window does.
+  static void UnloadClosedWorkspaces(Profile* profile);
   // True for a window that shares its tabs, so closing it closes none.
   static bool ClosesNoTabs(BrowserWindowInterface* window);
   // Opens a new tab in a new task of its own. Returns false when `window`
@@ -166,8 +169,9 @@ class TabOrganizationController : public TabStripModelObserver,
   // has nothing else.
   const std::optional<PageId>& unused_blank() const { return unused_blank_; }
   // Selects a new blank tab like that in a window that joined without one, as
-  // a spare window does, and shows the command bar over it. False when the
-  // window has not taken in its workspace's tabs yet.
+  // a spare window does, and shows the command bar over it once the window's
+  // next frame is on screen. False when the window has not taken in its
+  // workspace's tabs yet.
   bool OpenBlank();
   // The windows that share this window's tree, the first to join first.
   // Only this one when it shares none.
@@ -424,6 +428,13 @@ class TabOrganizationController : public TabStripModelObserver,
   // Joins `shared`, whose windows have a list of tabs already, with this
   // window's own tabs. One whose page the list has gives way to the list's.
   void JoinList(scoped_refptr<SharedTree> shared);
+  // Shows the list and tree of `window`, on another workspace, in place of
+  // this window's, with the tab it has selected. The hidden window left on
+  // this one's keeps its pages. False when it can't yet.
+  bool ChangeList(BrowserWindowInterface* window);
+  // Closes `blank`, the unused blank tab of a window that just left the list,
+  // or else selects `selected` as that window had it, if this one is hidden.
+  void TakeOver(tabs::TabHandle selected, tabs::TabHandle blank);
   // Whether the window's tabs come before the ones `shared` already has.
   bool GoesFirstIn(SharedTree& shared) const;
   // The tab in the list of `other` that shows the page or pin `tab` does, now

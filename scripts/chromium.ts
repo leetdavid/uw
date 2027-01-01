@@ -730,6 +730,7 @@ const TEST_SUITES = {
     "UwChatBrowserTest.*", "TaskKeysBrowserTest.*", "KeyCardBrowserTest.*", "LinksFromOtherAppsBrowserTest.*", "CommandBarBrowserTest.*", "CommandBarRatesBrowserTest.*", "CommandBarTwoScreensBrowserTest.*",
     "UwProvidersBrowserTest.*", "ConnectorsBrowserTest.*", "PinsBrowserTest.*",
     "WorkspacesBrowserTest.*", "WorkspaceViewsBrowserTest.*",
+    "OneTabListBrowserTest.*", "OneTabListSwitchedBrowserTest.*", "SpareWindowBrowserTest.*", "WorkspaceListBrowserTest.*",
     "AgentCheckBrowserTest.*", "AgentLanguageCheckBrowserTest.*", "AgentTerminalBrowserTest.*", "CommandBarForATaskBrowserTest.*",
     "MouseActionsBrowserTest.*", "PageColorsBrowserTest.*", "ThemePickerBrowserTest.*", "UndoShortcutBrowserTest.*",
     "UwChatDarkModeBrowserTest.*", "UwChatSensitiveSiteBrowserTest.*", "UwChatTerminalBrowserTest.*", "WorkspaceReadyBrowserTest.*", "WorkspaceSwipeBrowserTest.*",

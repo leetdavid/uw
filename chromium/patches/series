@@ -37,3 +37,4 @@ uw-ctrl-alt-keys.patch
 uw-load-keys-at-startup.patch
 uw-shared-list.patch
 uw-spare-window.patch
+uw-workspace-lists.patch

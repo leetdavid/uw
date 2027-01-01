@@ -28,6 +28,7 @@
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
@@ -39,6 +40,7 @@
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_group.h"
+#include "components/viz/common/frame_timing_details.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
@@ -46,7 +48,9 @@
 #include "ui/base/base_window.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/list_selection_model.h"
+#include "ui/compositor/compositor.h"
 #include "ui/menus/simple_menu_model.h"
+#include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 #include "uw/browser/agent/chat_tab.h"
 #include "uw/browser/pins/pin_sync.h"
@@ -211,6 +215,9 @@ TabOrganizationController::~TabOrganizationController() {
   if (dragging_) {
     HoldSessionRebuilds(window_->GetProfile(), false);
   }
+  if (WorkspaceWindow* workspace = WorkspaceWindow::From(window_)) {
+    workspace->SetChangeList({});
+  }
   tabs_->RemoveObserver(this);
   if (joined_) {
     shared_->Remove(this);
@@ -356,6 +363,67 @@ void TabOrganizationController::JoinList(scoped_refptr<SharedTree> shared) {
   }
 }
 
+bool TabOrganizationController::ChangeList(BrowserWindowInterface* window) {
+  TabOrganizationController* other = From(window);
+  if (!joined_ || dragging_ || !tabs_->SharesList() || tabs_->IsChanging() ||
+      !other || !other->joined_ || other->shared_ == shared_ ||
+      other->tabs_->IsChanging() || other->tabs_->empty()) {
+    return false;
+  }
+  const scoped_refptr<SharedTree> left = shared_;
+  const tabs::TabHandle selected = tabs_->GetActiveTab()->GetHandle();
+  tabs::TabHandle blank;
+  if (unused_blank_ && IsBlank(*unused_blank_)) {
+    blank = TabFor(*unused_blank_)->GetHandle();
+  }
+  unused_blank_.reset();
+  left->Remove(this);
+  left->Touch();
+  const auto hidden =
+      std::ranges::find_if(left->windows(), [](const auto& each) {
+        return WorkspaceWindow::IsHidden(each->window_);
+      });
+  TabOrganizationController* stays = left->windows().front();
+  if (hidden != left->windows().end()) {
+    stays = *hidden;
+    stays->recent_ = recent_;
+  }
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&TabOrganizationController::TakeOver,
+                                stays->GetWeakPtr(), selected, blank));
+
+  shared_ = other->shared_;
+  shared_->Add(this);
+  {
+    base::AutoReset<bool> guard(&applying_, true);
+    tabs_->ShowListOf(other->tabs_, other->tabs_->GetActiveTab());
+  }
+  opened_for_.clear();
+  previous_active_.reset();
+  recent_ = other->recent_;
+  active_ = IdFor(tabs_->GetActiveTab());
+  Remember(active_);
+  PinSync::DidJoinWorkspace(window_);
+  UpdateSpareWindows();
+  return true;
+}
+
+void TabOrganizationController::TakeOver(tabs::TabHandle selected,
+                                         tabs::TabHandle blank) {
+  const auto index = [this](const tabs::TabHandle& handle) {
+    const tabs::TabInterface* tab = handle.Get();
+    return tab ? tabs_->GetIndexOfTab(tab) : TabStripModel::kNoTab;
+  };
+  if (const int unused = index(blank);
+      unused != TabStripModel::kNoTab && tabs_->count() > 1) {
+    tabs_->CloseWebContentsAt(unused, TabCloseTypes::CLOSE_NONE);
+  } else if (const int shown = index(selected);
+             shown != TabStripModel::kNoTab &&
+             WorkspaceWindow::IsHidden(window_)) {
+    tabs_->ActivateTabAt(shown);
+  }
+}
+
 bool TabOrganizationController::GoesFirstIn(SharedTree& shared) const {
   // At launch, each window joins with the tabs the session brought back, the
   // window in front first. With one list, the window that led it has all the
@@ -368,7 +436,7 @@ bool TabOrganizationController::GoesFirstIn(SharedTree& shared) const {
 }
 
 void TabOrganizationController::JoinWorkspace() {
-  const WorkspaceWindow* workspace = WorkspaceWindow::From(window_);
+  WorkspaceWindow* workspace = WorkspaceWindow::From(window_);
   if (joined_ || !base::FeatureList::IsEnabled(kUwSharedTabs) ||
       tabs_->closing_all() || tabs_->empty() || window_->IsDeleteScheduled() ||
       !workspace || workspace->workspace().empty()) {
@@ -408,6 +476,8 @@ void TabOrganizationController::JoinWorkspace() {
   }
   reveals_ = WorkspaceWindow::ObserveReveals(base::BindRepeating(
       &TabOrganizationController::OnRevealed, base::Unretained(this)));
+  workspace->SetChangeList(base::BindRepeating(
+      &TabOrganizationController::ChangeList, base::Unretained(this)));
   // A window that joins hidden, as one opened for a switch, adds no blank tab
   // to a workspace that has tabs: it selects the tab the workspace's last
   // used window shows, and its blank tab closes.
@@ -435,6 +505,10 @@ void TabOrganizationController::JoinWorkspace() {
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&TabOrganizationController::BringSelectedPage,
                                 weak_factory_.GetWeakPtr(), /*chosen=*/false));
+  if (OneTabList()) {
+    UpdateSpareWindows();
+    return;
+  }
   // A window kept for the workspace's tabs closes once another one shows
   // them. Its live pages go to that window first.
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
@@ -586,6 +660,7 @@ void TabOrganizationController::BringSelectedPage(bool chosen) {
 // unless another shown window holds it.
 void TabOrganizationController::OnRevealed(BrowserWindowInterface* window) {
   if (window == window_) {
+    UpdateSpareWindows();
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
         base::BindOnce(&TabOrganizationController::BringSelectedPage,
@@ -682,14 +757,19 @@ bool TabOrganizationController::OpenBlank() {
     shared_->PropagateAgain(this);
     ScheduleUpdate();
   }
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(
-                     [](base::WeakPtr<TabOrganizationController> self) {
-                       if (self) {
-                         self->command_bar_requests_.Notify();
-                       }
-                     },
-                     weak_factory_.GetWeakPtr()));
+  // The command bar is a window of its own, which would hold this one's first
+  // frame up.
+  views::Widget::GetWidgetForNativeWindow(
+      window_->GetWindow()->GetNativeWindow())
+      ->GetCompositor()
+      ->RequestSuccessfulPresentationTimeForNextFrame(base::BindOnce(
+          [](base::WeakPtr<TabOrganizationController> self,
+             const viz::FrameTimingDetails&) {
+            if (self) {
+              self->command_bar_requests_.Notify();
+            }
+          },
+          weak_factory_.GetWeakPtr()));
   return true;
 }
 
@@ -833,8 +913,30 @@ bool TabOrganizationController::KeepsWindow(BrowserWindowInterface* window) {
   }
   workspace->Keep();
   self->shared_->UnloadIdlePages();
-  UpdateSpareWindows();
+  if (OneTabList()) {
+    UnloadClosedWorkspaces(window->GetProfile());
+    UpdateSpareWindows();
+  }
   return true;
+}
+
+// static
+void TabOrganizationController::UnloadClosedWorkspaces(Profile* profile) {
+  std::vector<TabOrganizationController*> hidden;
+  for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+    TabOrganizationController* self = From(window);
+    if (!self || !WorkspaceWindow::From(window) ||
+        window->GetProfile() != profile || window->IsDeleteScheduled()) {
+      continue;
+    }
+    if (!WorkspaceWindow::IsHidden(window)) {
+      return;
+    }
+    hidden.push_back(self);
+  }
+  for (TabOrganizationController* self : hidden) {
+    self->shared_->UnloadIdlePages();
+  }
 }
 
 // static

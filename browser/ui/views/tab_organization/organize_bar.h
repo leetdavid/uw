@@ -124,6 +124,7 @@ class OrganizeBar : public views::FlexLayoutView,
   bool failing_ = false;
   base::CallbackListSubscription event_subscription_;
   base::CallbackListSubscription manual_move_subscription_;
+  base::CallbackListSubscription workspace_subscription_;
 };
 
 }  // namespace uw

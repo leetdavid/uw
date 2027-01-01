@@ -36,6 +36,7 @@
 #include "ui/base/idle/idle.h"
 #include "ui/base/idle/scoped_set_idle_state.h"
 #include "ui/compositor/compositor.h"
+#include "ui/views/widget/any_widget_observer.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 #include "uw/browser/tab_organization/main_thread_work.h"
@@ -87,6 +88,22 @@ class SpeedBenchmarkBrowserTest : public headless::HeadlessModeBrowserTest {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, std::move(action));
     Wait(after);
+  }
+
+  // Sets `taken` to the time from `start` until the next frame of `window` is
+  // on screen.
+  static void TimeNextFrame(BrowserWindowInterface* window,
+                            base::TimeTicks start,
+                            base::TimeDelta* taken) {
+    BrowserView::GetBrowserViewForBrowser(window)
+        ->GetWidget()
+        ->GetCompositor()
+        ->RequestSuccessfulPresentationTimeForNextFrame(base::BindOnce(
+            [](base::TimeTicks start, base::TimeDelta* taken,
+               const viz::FrameTimingDetails& frame) {
+              *taken = frame.presentation_feedback.timestamp - start;
+            },
+            start, taken));
   }
 
   // Adds `count` pages to `window`, whose colors alternate, so the toolbar
@@ -198,47 +215,99 @@ IN_PROC_BROWSER_TEST_F(SpeedBenchmarkBrowserTest,
   WorkspaceSwipe::GetReadyInTestsForTesting(true);
   MakeSpareWindowsInTestsForTesting(true);
   std::vector<base::TimeDelta> shown;
+  std::vector<base::TimeDelta> command_bar;
   std::vector<base::TimeDelta> total;
   std::vector<base::TimeDelta> longest;
   MainThreadWork work;
   for (int i = 0; i < 4; ++i) {
     if (OneTabList()) {
       ui::ScopedSetIdleState paused(ui::IDLE_STATE_IDLE);
-      ASSERT_TRUE(base::test::RunUntil([] {
+      ASSERT_TRUE(base::test::RunUntil([this] {
+        const std::string workspace =
+            WorkspaceWindow::From(browser())->workspace();
         return std::ranges::any_of(
-            GetAllBrowserWindowInterfaces(), [](BrowserWindowInterface* each) {
+            GetAllBrowserWindowInterfaces(), [&](BrowserWindowInterface* each) {
               const WorkspaceWindow* self = WorkspaceWindow::From(each);
-              return self && self->spare();
+              return self && self->spare() && self->workspace() == workspace;
             });
       }));
       Wait(base::Seconds(2));
     }
     base::TimeDelta presented;
+    // The command bar is a bubble of its own. Another window may show too, as
+    // the card of a tab under the mouse does.
+    base::TimeTicks start;
+    base::TimeDelta bar_shown;
+    views::AnyWidgetObserver widgets{views::test::AnyWidgetTestPasskey()};
+    widgets.set_shown_callback(
+        base::BindLambdaForTesting([&](views::Widget* widget) {
+          if (widget->GetName() == "WebUIBubbleDialogView") {
+            bar_shown = base::TimeTicks::Now() - start;
+          }
+        }));
     work.Lap();
     Act(base::BindLambdaForTesting([&] {
-          const base::TimeTicks start = base::TimeTicks::Now();
+          start = base::TimeTicks::Now();
           chrome::ExecuteCommand(browser(), IDC_NEW_WINDOW);
-          BrowserView::GetBrowserViewForBrowser(
-              GetLastActiveBrowserWindowInterfaceWithAnyProfile())
-              ->GetWidget()
-              ->GetCompositor()
-              ->RequestSuccessfulPresentationTimeForNextFrame(
-                  base::BindLambdaForTesting(
-                      [&, start](const viz::FrameTimingDetails& frame) {
-                        presented =
-                            frame.presentation_feedback.timestamp - start;
-                      }));
+          TimeNextFrame(GetLastActiveBrowserWindowInterfaceWithAnyProfile(),
+                        start, &presented);
         }),
         base::Seconds(3));
     shown.push_back(presented);
+    command_bar.push_back(bar_shown);
     longest.push_back(work.longest());
     total.push_back(work.Lap());
   }
   WorkspaceSwipe::GetReadyInTestsForTesting(false);
   MakeSpareWindowsInTestsForTesting(false);
   LOG(WARNING) << Summary("new window, shown", shown, kWindowLimit);
+  LOG(WARNING) << Summary("new window, command bar", command_bar, kWindowLimit);
   LOG(WARNING) << Summary("new window, in all", total, kWindowLimit);
   LOG(WARNING) << Summary("new window, longest", longest, kWindowLimit);
+  if (OneTabList()) {
+    EXPECT_LE(P95(shown), kWindowLimit);
+  }
+}
+
+// How long a switch to the profile's other workspace takes to show, and what
+// the main thread does in the second after. With one list of tabs, the window
+// only takes the workspace's list, and keeps to the limit.
+IN_PROC_BROWSER_TEST_F(SpeedBenchmarkBrowserTest,
+                       MANUAL_WhatSwitchingWorkspaceTakes) {
+  ui::ScopedSetIdleState paused(ui::IDLE_STATE_IDLE);
+  MakeSpareWindowsInTestsForTesting(true);
+  Wait(base::Seconds(3));
+  BrowserWindowInterface* window = browser();
+  std::vector<base::TimeDelta> shown;
+  std::vector<base::TimeDelta> total;
+  std::vector<base::TimeDelta> longest;
+  MainThreadWork work;
+  for (int i = 0; i < 12; ++i) {
+    base::TimeDelta presented;
+    work.Lap();
+    Act(base::BindLambdaForTesting([&] {
+          const base::TimeTicks start = base::TimeTicks::Now();
+          WorkspaceWindow::From(window)->Switch(
+              WorkspaceList::Get().workspaces()[(i + 1) % 2].id,
+              base::BindLambdaForTesting(
+                  [&, start](BrowserWindowInterface* there) {
+                    window = there;
+                    TimeNextFrame(there, start, &presented);
+                  }));
+        }),
+        base::Seconds(1));
+    // Each workspace shows once first, as its page loads then.
+    if (i < 2) {
+      continue;
+    }
+    shown.push_back(presented);
+    longest.push_back(work.longest());
+    total.push_back(work.Lap());
+  }
+  MakeSpareWindowsInTestsForTesting(false);
+  LOG(WARNING) << Summary("workspace switch, shown", shown, kWindowLimit);
+  LOG(WARNING) << Summary("workspace switch, in all", total, kWindowLimit);
+  LOG(WARNING) << Summary("workspace switch, longest", longest, kWindowLimit);
   if (OneTabList()) {
     EXPECT_LE(P95(shown), kWindowLimit);
   }

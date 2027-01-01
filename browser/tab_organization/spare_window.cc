@@ -3,6 +3,8 @@
 #include "uw/browser/tab_organization/spare_window.h"
 
 #include <algorithm>
+#include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -15,27 +17,16 @@
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sessions/session_restore.h"
-#include "chrome/browser/sessions/session_service.h"
-#include "chrome/browser/sessions/session_service_factory.h"
-#include "chrome/browser/ui/browser_init_state.h"  // nogncheck
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
-#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
-#include "chrome/browser/ui/navigator/browser_navigator.h"
-#include "chrome/browser/ui/navigator/browser_navigator_params.h"
-#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/window_sizer/window_sizer.h"
 #include "chrome/common/pref_names.h"
-#include "chrome/common/webui_url_constants.h"
 #include "components/prefs/pref_service.h"
 #include "ui/base/base_window.h"
 #include "ui/base/idle/idle.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
-#include "ui/base/page_transition_types.h"
-#include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/rect.h"
-#include "url/gurl.h"
 #include "uw/browser/tab_organization/one_tab_list.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/workspaces/workspace_window.h"
@@ -55,10 +46,12 @@ bool KeepsSpares() {
           !base::CommandLine::ForCurrentProcess()->HasSwitch("test-type"));
 }
 
-BrowserWindowInterface* SpareOf(const Profile* profile) {
+// The hidden window for the workspace a new window of `profile` would show.
+BrowserWindowInterface* SpareOf(Profile* profile) {
+  const std::string workspace = WorkspaceWindow::ForNewWindow(profile);
   for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
     const WorkspaceWindow* self = WorkspaceWindow::From(window);
-    if (self && self->spare() && window->GetProfile() == profile &&
+    if (self && self->hidden() && self->workspace() == workspace &&
         !window->IsDeleteScheduled()) {
       return window;
     }
@@ -66,51 +59,48 @@ BrowserWindowInterface* SpareOf(const Profile* profile) {
   return nullptr;
 }
 
-// Whether `spare` looks as a new window would now. A new one shows the
-// workspace in front, with the sidebar as the user last left it.
+// Whether `spare` has its sidebar as a new window would now: as the user last
+// left it.
 bool IsUpToDate(BrowserWindowInterface* spare) {
-  Profile* profile = spare->GetProfile();
-  const PrefService* prefs = profile->GetPrefs();
+  const PrefService* prefs = spare->GetProfile()->GetPrefs();
   const auto* sidebar = tabs::VerticalTabStripStateController::From(spare);
-  return WorkspaceWindow::From(spare)->workspace() ==
-             WorkspaceWindow::ForNewWindow(profile) &&
-         sidebar->IsCollapsed() ==
+  return sidebar->IsCollapsed() ==
              prefs->GetBoolean(prefs::kVerticalTabsCollapsedState) &&
          sidebar->GetUncollapsedWidth() ==
              prefs->GetInteger(prefs::kVerticalTabsUncollapsedWidth);
 }
 
-void MakeSpare(Profile* profile) {
-  if (BrowserWindowInterface* old = SpareOf(profile)) {
-    old->GetWindow()->Close();
+// Gives each hidden window its part, and closes the ones too many. One that has
+// yet to join its workspace has tabs of its own still, and waits.
+void Settle() {
+  std::set<std::string> shown;
+  std::vector<WorkspaceWindow*> hidden;
+  for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+    WorkspaceWindow* self = WorkspaceWindow::From(window);
+    if (!self || window->IsDeleteScheduled()) {
+      continue;
+    }
+    // A window on its way to the front has its part soon.
+    if (self->switching()) {
+      return;
+    }
+    if (!self->hidden()) {
+      shown.insert(self->workspace());
+    } else if (const auto* tabs = TabOrganizationController::From(window);
+               tabs && !tabs->filling()) {
+      hidden.push_back(self);
+    }
   }
-  BrowserWindowCreateParams params(*profile, /*from_user_gesture=*/false);
-  params.omit_from_session_restore = true;
-  // It takes the front window's state once it shows.
-  params.initial_show_state = ui::mojom::WindowShowState::kNormal;
-  BrowserWindowInterface* spare = CreateBrowserWindow(std::move(params));
-  spare->GetTabStripModel()->set_stands_by(true);
-  WorkspaceWindow::From(spare)->StandBy();
-  // A window joins its workspace with a tab, and this one closes then.
-  NavigateParams new_tab(spare, GURL(chrome::kChromeUINewTabURL),
-                         ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
-  new_tab.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
-  Navigate(&new_tab);
-}
-
-void CloseUnneeded() {
-  const std::vector<BrowserWindowInterface*> windows =
-      GetAllBrowserWindowInterfaces();
-  for (BrowserWindowInterface* window : windows) {
-    const WorkspaceWindow* self = WorkspaceWindow::From(window);
-    if (self && self->spare() && !window->IsDeleteScheduled() &&
-        std::ranges::none_of(windows, [&](BrowserWindowInterface* each) {
-          const WorkspaceWindow* other = WorkspaceWindow::From(each);
-          return other && !other->spare() && !other->keeper() &&
-                 !each->IsDeleteScheduled() &&
-                 each->GetProfile() == window->GetProfile();
-        })) {
-      window->GetWindow()->Close();
+  // Of two, the one that has the workspace's pages stays.
+  std::ranges::stable_partition(
+      hidden, [](const WorkspaceWindow* self) { return !self->spare(); });
+  std::set<std::string> kept;
+  for (WorkspaceWindow* self : hidden) {
+    const bool spare = shown.contains(self->workspace());
+    if (!kept.insert(self->workspace()).second || (spare && !KeepsSpares())) {
+      self->window()->GetWindow()->Close();
+    } else if (spare != self->spare() || spare == self->keeper()) {
+      self->SetSpare(spare);
     }
   }
 }
@@ -126,7 +116,10 @@ void Check() {
   if (browser_shutdown::IsTryingToQuit()) {
     return;
   }
-  CloseUnneeded();
+  Settle();
+  if (!KeepsSpares()) {
+    return;
+  }
   BrowserWindowInterface* front =
       GetLastActiveBrowserWindowInterfaceWithAnyProfile();
   const TabOrganizationController* tabs =
@@ -136,8 +129,8 @@ void Check() {
     return;
   }
   Profile* profile = front->GetProfile();
-  if (BrowserWindowInterface* spare = SpareOf(profile);
-      spare && IsUpToDate(spare)) {
+  BrowserWindowInterface* const old = SpareOf(profile);
+  if (old && IsUpToDate(old)) {
     return;
   }
   if (tabs->filling() || SessionRestore::IsRestoring(profile) ||
@@ -145,18 +138,21 @@ void Check() {
     CheckAfter(kPauseCheck);
     return;
   }
-  MakeSpare(profile);
+  if (old) {
+    old->GetWindow()->Close();
+  }
+  WorkspaceWindow* const self = WorkspaceWindow::From(front);
+  self->OpenHidden(self->workspace(), /*ahead=*/true, profile);
 }
 
 }  // namespace
 
 BrowserWindowInterface* TakeSpareWindow(Profile* profile) {
-  BrowserWindowInterface* spare = SpareOf(profile);
+  BrowserWindowInterface* spare = OneTabList() ? SpareOf(profile) : nullptr;
   if (!spare || !IsUpToDate(spare) || SessionRestore::IsRestoring(profile) ||
       !TabOrganizationController::From(spare)->OpenBlank()) {
     return nullptr;
   }
-  spare->GetTabStripModel()->set_stands_by(false);
   gfx::Rect bounds;
   auto state = ui::mojom::WindowShowState::kDefault;
   WindowSizer::GetBrowserWindowBoundsAndShowState(
@@ -165,16 +161,12 @@ BrowserWindowInterface* TakeSpareWindow(Profile* profile) {
   if (state == ui::mojom::WindowShowState::kMaximized) {
     spare->GetWindow()->Maximize();
   }
-  spare->GetWindow()->Show();
-  BrowserInitState::From(spare)->set_omit_from_session_restore(false);
-  if (SessionService* session = SessionServiceFactory::GetForProfile(profile)) {
-    session->ResetFromCurrentBrowsers();
-  }
+  WorkspaceWindow::From(spare)->Open();
   return spare;
 }
 
 void UpdateSpareWindows() {
-  if (KeepsSpares()) {
+  if (OneTabList()) {
     // Once the windows are done changing.
     CheckAfter(base::TimeDelta());
   }
