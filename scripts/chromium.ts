@@ -729,7 +729,7 @@ const TEST_SUITES = {
     "AgentEngineBrowserTest.*", "AgentToolsBrowserTest.*", "RunWindowBrowserTest.*", "ChatRunBrowserTest.*", "ScheduledChatsBrowserTest.*", "ScheduledPageBrowserTest.*", "InboxBrowserTest.*", "WatchCardBrowserTest.*", "AgentLoopBrowserTest.*",
     "UwChatBrowserTest.*", "TaskKeysBrowserTest.*", "KeyCardBrowserTest.*", "LinksFromOtherAppsBrowserTest.*", "CommandBarBrowserTest.*", "CommandBarRatesBrowserTest.*", "CommandBarTwoScreensBrowserTest.*",
     "UwProvidersBrowserTest.*", "ConnectorsBrowserTest.*", "PinsBrowserTest.*",
-    "WorkspacesBrowserTest.*", "WorkspaceViewsBrowserTest.*",
+    "WorkspacesBrowserTest.*", "WorkspacesAfterACrashBrowserTest.*", "WorkspaceViewsBrowserTest.*",
     "OneTabListBrowserTest.*", "OneTabListSwitchedBrowserTest.*", "SpareWindowBrowserTest.*", "WorkspaceListBrowserTest.*",
     "AgentCheckBrowserTest.*", "AgentLanguageCheckBrowserTest.*", "AgentTerminalBrowserTest.*", "CommandBarForATaskBrowserTest.*",
     "MouseActionsBrowserTest.*", "PageColorsBrowserTest.*", "ThemePickerBrowserTest.*", "UndoShortcutBrowserTest.*",

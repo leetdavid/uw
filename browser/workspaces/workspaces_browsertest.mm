@@ -1098,8 +1098,16 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
       base::test::RunUntil([&] { return Committed(later) == GURL(kLater); }));
 }
 
-IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
-                       PRE_EachWindowComesBackInItsWorkspaceAfterACrash) {
+// Launches with a blank new tab, as from the Dock.
+class WorkspacesAfterACrashBrowserTest : public WorkspacesBrowserTest {
+ protected:
+  WorkspacesAfterACrashBrowserTest() {
+    set_open_about_blank_on_browser_launch(false);
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(WorkspacesAfterACrashBrowserTest,
+                       PRE_EachWindowComesBack) {
   const std::string reading = AddWorkspace("Reading", profile());
   Load(browser(), GURL(kNotes));
   WorkspaceWindow::From(browser())->Switch(reading);
@@ -1111,10 +1119,10 @@ IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
   EndInACrash(profile());
 }
 
-// A launch after a crash opens a window and restores into it. That window
-// takes the place of the first one saved, here the hidden one.
-IN_PROC_BROWSER_TEST_F(WorkspacesBrowserTest,
-                       EachWindowComesBackInItsWorkspaceAfterACrash) {
+// A launch after a crash opens a window on the first workspace. The first one
+// saved comes back in it when it is on that workspace too. That is the hidden
+// one here, or with one list the one shown, on the other workspace.
+IN_PROC_BROWSER_TEST_F(WorkspacesAfterACrashBrowserTest, EachWindowComesBack) {
   ASSERT_EQ(list().workspaces().size(), 2u);
   ExpectTheGroupCameBack(list().workspaces()[1].id, GURL(kArticle),
                          list().workspaces()[0].id, GURL(kNotes));

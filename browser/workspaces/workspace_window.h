@@ -186,6 +186,12 @@ class WorkspaceWindow : public views::WidgetObserver,
   // workspace.
   static void Restore(BrowserWindowInterface* window,
                       const std::map<std::string, std::string>& extra_data);
+  // Whether `window` shows the workspace Restore would give it. If not, a
+  // saved window can't come back in it, with its tabs already in its
+  // workspace.
+  static bool ShowsWorkspaceOf(
+      BrowserWindowInterface* window,
+      const std::map<std::string, std::string>& extra_data);
   // What Cmd+Shift+T needs to bring `window` back with its group.
   static void AddRestoreData(BrowserWindowInterface* window,
                              std::map<std::string, std::string>& extra_data);

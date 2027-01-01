@@ -12,6 +12,69 @@ index 5e36627..b212ceb 100644
          *target_tab_ == selection.new_tab->GetHandle()) {
        PostResponseTask(std::move(callback_), MakeOkResult());
      }
+diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
+index e130f21..1773d25 100644
+--- a/chrome/browser/sessions/session_restore.cc
++++ b/chrome/browser/sessions/session_restore.cc
+@@ -786,6 +786,9 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+     // windows has the same id as specified in active_window_id.
+     BrowserWindowInterface* browser_to_activate = nullptr;
+ 
++    // uw: whether a saved window came back in the existing browser.
++    bool restored_into_browser = false;
++
+     // Determine if there is a visible window, or if the active window exists.
+     // Even if all windows are ui::mojom::WindowShowState::kMinimized, if one of
+     // them is the active window it will be made visible by the call to
+@@ -824,14 +827,17 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+         counts->app_windows++;
+       }
+ 
++      // uw: a launch after a crash restores into the window it opened, which
++      // has joined its workspace. A saved window of another one opens anew.
+       if (is_first_window && is_normal_window &&
+-          ShouldRestoreToExistingBrowser()) {
++          ShouldRestoreToExistingBrowser() &&
++          uw::WorkspaceWindow::ShowsWorkspaceOf(browser_, window->extra_data)) {
+         // The first set of tabs is added to the existing browser.
+         browser = browser_;
+-        // uw: it takes the saved window's workspace and group, as a window
+-        // made for the session does. A launch after a crash restores into
+-        // the window it opened.
++        // uw: it takes the saved window's place in its group, as a window made
++        // for the session does.
+         uw::WorkspaceWindow::Restore(browser, window->extra_data);
++        restored_into_browser = true;
+       } else {
+ #if BUILDFLAG(IS_CHROMEOS)
+         ash::BootTimesRecorder::Get()->AddLoginTimeMarker(
+@@ -865,7 +871,10 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+       // 2. Track TYPE_NORMAL browsers.
+       if (is_normal_window) {
+         has_normal_browser = true;
+-        last_normal_browser = browser;
++        // uw: the pages a launch opens go in a window that shows.
++        if (!last_normal_browser || !uw::WorkspaceWindow::IsHidden(browser)) {
++          last_normal_browser = browser;
++        }
+         WindowMetadataController::From(browser)->SetWindowUserTitle(
+             window->user_title);
+       }
+@@ -975,6 +984,14 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+       last_normal_browser = finished_browser;
+     }
+ 
++    // uw: the window with the blank tab the first saved window would have
++    // replaced goes, now that this no longer watches for it to close.
++    if (clobber_existing_tab_ && has_normal_browser && !restored_into_browser &&
++        ShouldRestoreToExistingBrowser()) {
++      chrome::CloseWebContents(
++          browser_, browser_->GetTabStripModel()->GetActiveWebContents(), true);
++    }
++
+     // Session cookies/storage needed for the session restore have now been
+     // recreated by RestoreTab so it's safe to start deleting leftover data.
+     profile_->GetDefaultStoragePartition()->DeleteStaleSessionData();
 diff --git a/chrome/browser/ui/browser.cc b/chrome/browser/ui/browser.cc
 index af2fa6b..5913c7f 100644
 --- a/chrome/browser/ui/browser.cc

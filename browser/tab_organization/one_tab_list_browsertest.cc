@@ -1023,6 +1023,31 @@ IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest, ItIsSaved) {
   EXPECT_EQ(TabsOf(window)->GetActiveTab(), TabsAt(window, kMail)[0]);
 }
 
+// Restoring after a crash, from a new window on the first workspace, keeps
+// each workspace's tabs its own. The new window goes.
+IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest, PRE_ACrashMixesNoTabs) {
+  // The next launch restores nothing until it is asked to.
+  SessionStartupPref::SetStartupPref(
+      browser()->GetProfile(), SessionStartupPref(SessionStartupPref::DEFAULT));
+  FillTwoWorkspaces(browser());
+}
+
+IN_PROC_BROWSER_TEST_F(WorkspaceListBrowserTest, ACrashMixesNoTabs) {
+  Browser* opened = browser();
+  ASSERT_TRUE(
+      ui_test_utils::NavigateToURL(opened, GURL(chrome::kChromeUINewTabURL)));
+  ASSERT_TRUE(SpareFor(opened));
+  SessionRestore::RestoreSessionAfterCrash(opened);
+
+  Browser* window = Restored();
+  ASSERT_TRUE(window);
+  EXPECT_EQ(Rows(window), std::vector<std::string>{"Notes*"});
+  EXPECT_EQ(Switch(window, WorkspaceList::Get().workspaces()[0].id), window);
+  EXPECT_EQ(TabsOf(window)->count(), 2);
+  EXPECT_EQ(TabsAt(window, kMail).size(), 1u);
+  EXPECT_EQ(TabsAt(window, kIssues).size(), 1u);
+}
+
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
 // Clicks, closes, and drags rows with the system's own pointer. A headless
 // window takes no drags, so this needs a real one. Run it on the Mac with

@@ -77,6 +77,16 @@ std::string Find(const std::map<std::string, std::string>& data,
   return it == data.end() ? std::string() : it->second;
 }
 
+// The workspace a saved window of `profile` was on, or null once it is gone.
+const WorkspaceList::Workspace* SavedWorkspace(
+    Profile* profile,
+    const std::map<std::string, std::string>& extra_data) {
+  const WorkspaceList::Workspace* workspace = WorkspaceList::Get().Find(
+      Find(extra_data, WorkspaceWindow::kWorkspaceKey));
+  return workspace && workspace->profile == profile->GetBaseName() ? workspace
+                                                                   : nullptr;
+}
+
 void DeleteProfile(const base::FilePath& profile) {
   ProfileManager* manager = g_browser_process->profile_manager();
   manager->GetDeleteProfileHelper().MaybeScheduleProfileForDeletion(
@@ -386,9 +396,8 @@ void WorkspaceWindow::Restore(
   if (!self) {
     return;
   }
-  const WorkspaceList::Workspace* workspace =
-      WorkspaceList::Get().Find(Find(extra_data, kWorkspaceKey));
-  if (workspace && workspace->profile == window->GetProfile()->GetBaseName()) {
+  if (const WorkspaceList::Workspace* workspace =
+          SavedWorkspace(window->GetProfile(), extra_data)) {
     self->workspace_ = workspace->id;
     if (std::string group = Find(extra_data, kGroupKey);
         !group.empty() && !OneTabList()) {
@@ -435,6 +444,18 @@ void WorkspaceWindow::Restore(
             base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
                 FROM_HERE, base::BindOnce(&WorkspaceWindow::RevealOrphans));
           })));
+}
+
+// static
+bool WorkspaceWindow::ShowsWorkspaceOf(
+    BrowserWindowInterface* window,
+    const std::map<std::string, std::string>& extra_data) {
+  const WorkspaceWindow* self = From(window);
+  Profile* profile = window->GetProfile();
+  const WorkspaceList::Workspace* saved = SavedWorkspace(profile, extra_data);
+  return !self ||
+         self->workspace_ ==
+             (saved ? saved->id : WorkspaceList::Get().FirstFor(profile).id);
 }
 
 // static
