@@ -43,8 +43,10 @@
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 #include "uw/browser/tab_organization/commands.h"
+#include "uw/browser/tab_organization/shared_tree.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/tab_organization/window_screenshot.h"
+#include "uw/browser/workspaces/workspace_window.h"
 
 namespace uw {
 namespace {
@@ -357,12 +359,15 @@ void HoldRow(views::View* row, ui::EventType type) {
   row->GetWidget()->OnMouseEvent(&event);
 }
 
-// Whether `window` has a tab for every page of its tree.
+// Whether `window` has a tab for every page of its tree, but for the blank tab
+// another window opened with, which only that one lists until it is used.
 bool HasEveryPage(Browser* window) {
   TabOrganizationController* organizer =
       TabOrganizationController::From(window);
   return std::ranges::all_of(organizer->tree().pages(), [&](const Page& page) {
-    return organizer->TabFor(page.id) != nullptr;
+    return organizer->TabFor(page.id) ||
+           SharedTree::For(WorkspaceWindow::From(window)->workspace())
+               ->IsUnusedBlank(page.id, organizer);
   });
 }
 
