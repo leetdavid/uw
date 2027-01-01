@@ -64,6 +64,8 @@ class WorkspaceWindow : public views::WidgetObserver,
   // Whether `window` is a workspace window kept hidden behind its partner.
   // Its restored tabs load once it shows.
   static bool IsHidden(BrowserWindowInterface* window);
+  // The workspace a new window of `profile` shows.
+  static std::string ForNewWindow(Profile* profile);
   // Shows the saved icon of `page`, a restored tab of a hidden window, until
   // it loads, as Chromium does for the restored tabs it loads later.
   static void ShowSavedIcon(content::WebContents* page);
@@ -81,6 +83,10 @@ class WorkspaceWindow : public views::WidgetObserver,
   const std::string& workspace() const { return workspace_; }
   bool hidden() const { return hidden_; }
   bool keeper() const { return keeper_; }
+  // Whether the window waits, hidden, for the next Cmd+N. See spare_window.h.
+  bool spare() const { return spare_; }
+  // Has this new window wait so. It comes out once it shows.
+  void StandBy();
   // Whether the window was opened before anything needed it, so it may take
   // its time.
   bool opened_ahead() const { return opened_ahead_; }
@@ -225,6 +231,7 @@ class WorkspaceWindow : public views::WidgetObserver,
   std::string group_;
   bool hidden_ = false;
   bool keeper_ = false;
+  bool spare_ = false;
   bool opened_ahead_ = false;
   // Set while the window waits under its partner to draw.
   bool revealing_ = false;

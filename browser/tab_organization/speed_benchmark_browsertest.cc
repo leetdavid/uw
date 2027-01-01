@@ -1,5 +1,6 @@
 // Copyright 2026 The uw Authors. All rights reserved.
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -22,17 +23,24 @@
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "components/tabs/public/tab_interface.h"
+#include "components/viz/common/frame_timing_details.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "ui/base/base_window.h"
 #include "ui/base/idle/idle.h"
 #include "ui/base/idle/scoped_set_idle_state.h"
+#include "ui/compositor/compositor.h"
+#include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 #include "uw/browser/tab_organization/main_thread_work.h"
+#include "uw/browser/tab_organization/one_tab_list.h"
+#include "uw/browser/tab_organization/spare_window.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/ui/views/workspaces/workspace_swipe.h"
 #include "uw/browser/workspaces/workspace_list.h"
@@ -181,26 +189,59 @@ IN_PROC_BROWSER_TEST_F(SpeedBenchmarkBrowserTest,
   EXPECT_LE(P95(closes), kTabLimit);
 }
 
-// What the main thread does in the 3 seconds after Cmd+N, while the user goes
-// on working. It has a limit to keep to once windows stop copying tabs.
+// How long the window Cmd+N opens takes to show, and what the main thread does
+// in the 3 seconds after, while the user goes on working. With one list of
+// tabs, a spare window is ready, and Cmd+N keeps to the limit.
 IN_PROC_BROWSER_TEST_F(SpeedBenchmarkBrowserTest,
                        MANUAL_WhatOpeningAWindowTakes) {
   ui::ScopedSetIdleState busy(ui::IDLE_STATE_ACTIVE);
   WorkspaceSwipe::GetReadyInTestsForTesting(true);
+  MakeSpareWindowsInTestsForTesting(true);
+  std::vector<base::TimeDelta> shown;
   std::vector<base::TimeDelta> total;
   std::vector<base::TimeDelta> longest;
   MainThreadWork work;
   for (int i = 0; i < 4; ++i) {
+    if (OneTabList()) {
+      ui::ScopedSetIdleState paused(ui::IDLE_STATE_IDLE);
+      ASSERT_TRUE(base::test::RunUntil([] {
+        return std::ranges::any_of(
+            GetAllBrowserWindowInterfaces(), [](BrowserWindowInterface* each) {
+              const WorkspaceWindow* self = WorkspaceWindow::From(each);
+              return self && self->spare();
+            });
+      }));
+      Wait(base::Seconds(2));
+    }
+    base::TimeDelta presented;
     work.Lap();
-    Act(base::BindLambdaForTesting(
-            [&] { chrome::ExecuteCommand(browser(), IDC_NEW_WINDOW); }),
+    Act(base::BindLambdaForTesting([&] {
+          const base::TimeTicks start = base::TimeTicks::Now();
+          chrome::ExecuteCommand(browser(), IDC_NEW_WINDOW);
+          BrowserView::GetBrowserViewForBrowser(
+              GetLastActiveBrowserWindowInterfaceWithAnyProfile())
+              ->GetWidget()
+              ->GetCompositor()
+              ->RequestSuccessfulPresentationTimeForNextFrame(
+                  base::BindLambdaForTesting(
+                      [&, start](const viz::FrameTimingDetails& frame) {
+                        presented =
+                            frame.presentation_feedback.timestamp - start;
+                      }));
+        }),
         base::Seconds(3));
+    shown.push_back(presented);
     longest.push_back(work.longest());
     total.push_back(work.Lap());
   }
   WorkspaceSwipe::GetReadyInTestsForTesting(false);
+  MakeSpareWindowsInTestsForTesting(false);
+  LOG(WARNING) << Summary("new window, shown", shown, kWindowLimit);
   LOG(WARNING) << Summary("new window, in all", total, kWindowLimit);
   LOG(WARNING) << Summary("new window, longest", longest, kWindowLimit);
+  if (OneTabList()) {
+    EXPECT_LE(P95(shown), kWindowLimit);
+  }
 }
 
 }  // namespace

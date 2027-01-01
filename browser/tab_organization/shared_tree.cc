@@ -534,7 +534,7 @@ void SharedTree::HandOver(TabOrganizationController* from) {
 bool SharedTree::Unseen() const {
   return std::ranges::all_of(windows_, [](const auto& window) {
     const WorkspaceWindow* workspace = WorkspaceWindow::From(window->window());
-    return workspace && workspace->keeper();
+    return workspace && (workspace->keeper() || workspace->spare());
   });
 }
 

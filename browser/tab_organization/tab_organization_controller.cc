@@ -53,6 +53,7 @@
 #include "uw/browser/tab_organization/ai_connection.h"
 #include "uw/browser/tab_organization/page_copy.h"
 #include "uw/browser/tab_organization/shared_tree.h"
+#include "uw/browser/tab_organization/spare_window.h"
 #include "uw/browser/terminal/busy_terminals.h"
 #include "uw/browser/terminal/close_guard.h"
 #include "uw/browser/terminal/terminal_tab.h"
@@ -192,8 +193,11 @@ TabOrganizationController::TabOrganizationController(
         if (self->joined_) {
           self->Leave();
         }
+        UpdateSpareWindows();
       },
       base::Unretained(this)));
+  did_become_active_ = window->RegisterDidBecomeActive(base::BindRepeating(
+      [](BrowserWindowInterface*) { UpdateSpareWindows(); }));
 #if BUILDFLAG(IS_WIN)
   StartTray();
 #endif
@@ -666,6 +670,29 @@ void TabOrganizationController::CloseUnusedBlank(bool closing) {
                             TabCloseTypes::CLOSE_NONE);
 }
 
+bool TabOrganizationController::OpenBlank() {
+  // The blank tab the window opened with may still be on its way out.
+  if (!joined_ || (unused_blank_ && unused_blank_ != active_)) {
+    return false;
+  }
+  if (!unused_blank_) {
+    chrome::AddTabAt(window_, GURL(), -1, /*foreground=*/true);
+    unused_blank_ = IdFor(tabs_->GetActiveTab());
+    // The other windows leave its row out.
+    shared_->PropagateAgain(this);
+    ScheduleUpdate();
+  }
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<TabOrganizationController> self) {
+                       if (self) {
+                         self->command_bar_requests_.Notify();
+                       }
+                     },
+                     weak_factory_.GetWeakPtr()));
+  return true;
+}
+
 void TabOrganizationController::KeepBlank() {
   unused_blank_.reset();
   if (joined_) {
@@ -786,8 +813,14 @@ bool TabOrganizationController::KeepsWindow(BrowserWindowInterface* window) {
                        window->GetWeakPtr()));
     return true;
   }
+  if (workspace->spare()) {
+    return false;
+  }
   self->CloseUnusedBlank(/*closing=*/true);
-  if (self->shared_->windows().size() > 1) {
+  // A spare window shows no tab, so it does not count.
+  if (std::ranges::any_of(self->shared_->windows(), [&](const auto& other) {
+        return other != self && !WorkspaceWindow::From(other->window_)->spare();
+      })) {
     // With one list, the tab strip hands them over as the window closes.
     if (!OneTabList()) {
       self->shared_->HandOver(self);
@@ -800,6 +833,7 @@ bool TabOrganizationController::KeepsWindow(BrowserWindowInterface* window) {
   }
   workspace->Keep();
   self->shared_->UnloadIdlePages();
+  UpdateSpareWindows();
   return true;
 }
 

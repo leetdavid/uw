@@ -115,21 +115,26 @@ DEFINE_USER_DATA(WorkspaceWindow);
 
 WorkspaceWindow::WorkspaceWindow(BrowserWindowInterface* window)
     : window_(window),
+      workspace_(ForNewWindow(window->GetProfile())),
       group_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
-      user_data_(window->GetUnownedUserDataHost(), *this) {
-  // A new window shows the workspace of the window in front when they share
-  // a profile, as after Cmd+N, and otherwise its profile's first one. A
-  // little window in front gives its own workspace.
+      user_data_(window->GetUnownedUserDataHost(), *this) {}
+
+// static
+std::string WorkspaceWindow::ForNewWindow(Profile* profile) {
+  // The workspace of the window in front when they share a profile, as after
+  // Cmd+N, and otherwise the profile's first one. A little window in front
+  // gives its own workspace.
   BrowserWindowInterface* front =
       GetLastActiveBrowserWindowInterfaceWithAnyProfile();
-  const WorkspaceWindow* in_front = From(front);
-  const std::string little = front ? LittleWindowWorkspace(front) : "";
-  if (front && front->GetProfile() == window->GetProfile() &&
-      (in_front || !little.empty())) {
-    workspace_ = in_front ? in_front->workspace_ : little;
-  } else {
-    workspace_ = WorkspaceList::Get().FirstFor(window->GetProfile()).id;
+  if (front && front->GetProfile() == profile) {
+    if (const WorkspaceWindow* in_front = From(front)) {
+      return in_front->workspace_;
+    }
+    if (std::string little = LittleWindowWorkspace(front); !little.empty()) {
+      return little;
+    }
   }
+  return WorkspaceList::Get().FirstFor(profile).id;
 }
 
 void WorkspaceWindow::Start() {
@@ -496,6 +501,7 @@ void WorkspaceWindow::Present(base::WeakPtr<WorkspaceWindow> shown) {
   under_ = false;
   reveal_timer_.Stop();
   keeper_ = false;
+  spare_ = false;
   SetHidden(false);
   SaveSession();
   if (shown && shown.get() != this) {
@@ -848,7 +854,7 @@ void WorkspaceWindow::RevealOrphans() {
   std::vector<WorkspaceWindow*> keepers;
   for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
     if (WorkspaceWindow* self = From(window);
-        self && !window->IsDeleteScheduled()) {
+        self && !self->spare_ && !window->IsDeleteScheduled()) {
       if (self->keeper_) {
         keepers.push_back(self);
       } else if (self->hidden_) {
@@ -873,6 +879,12 @@ void WorkspaceWindow::RevealOrphans() {
 void WorkspaceWindow::SetHidden(bool hidden) {
   hidden_ = hidden;
   SetContentsHidden(hidden);
+}
+
+void WorkspaceWindow::StandBy() {
+  spare_ = true;
+  opened_ahead_ = true;
+  SetHidden(true);
 }
 
 void WorkspaceWindow::Keep() {

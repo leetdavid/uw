@@ -16,14 +16,17 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/test/bind.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/headless/test/headless_mode_browsertest.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -35,16 +38,20 @@
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_close_button.h"
+#include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/split_tabs/split_tab_visual_data.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "ui/base/base_window.h"
+#include "ui/base/idle/idle.h"
+#include "ui/base/idle/scoped_set_idle_state.h"
 #include "ui/display/screen.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
@@ -54,9 +61,12 @@
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
+#include "uw/browser/tab_organization/spare_window.h"
 #include "uw/browser/tab_organization/tab_organization_controller.h"
 #include "uw/browser/tab_organization/window_screenshot.h"
 #include "uw/browser/ui/views/pins/inactive_pin_overlay.h"
+#include "uw/browser/workspaces/workspace_list.h"
+#include "uw/browser/workspaces/workspace_window.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "ui/base/test/ui_controls.h"
@@ -392,6 +402,187 @@ IN_PROC_BROWSER_TEST_F(OneTabListBrowserTest, TheOtherWindowGoesOnAfterAClose) {
   Pick(second, notes);
   EXPECT_EQ(Shown(second), notes->GetContents());
   EXPECT_EQ(content::EvalJs(notes->GetContents(), "window.kept"), "yes");
+}
+
+// The spare windows there are, or the others.
+std::vector<Browser*> Windows(bool spare) {
+  std::vector<Browser*> windows;
+  for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+    const WorkspaceWindow* self = WorkspaceWindow::From(window);
+    if (self && self->spare() == spare) {
+      windows.push_back(window->GetBrowserForMigrationOnly());
+    }
+  }
+  return windows;
+}
+
+// A window kept ready, hidden, for the next Cmd+N.
+class SpareWindowBrowserTest : public OneTabListBrowserTest {
+ protected:
+  void SetUpOnMainThread() override {
+    OneTabListBrowserTest::SetUpOnMainThread();
+    MakeSpareWindowsInTestsForTesting(true);
+  }
+  void TearDownOnMainThread() override {
+    MakeSpareWindowsInTestsForTesting(false);
+    OneTabListBrowserTest::TearDownOnMainThread();
+  }
+
+  // The spare window, once it is ready with the tabs of `window`.
+  Browser* SpareFor(Browser* window) {
+    EXPECT_TRUE(base::test::RunUntil([&] {
+      const std::vector<Browser*> spares = Windows(/*spare=*/true);
+      return spares.size() == 1 &&
+             TabsOf(spares[0])->SharesListWith(TabsOf(window)) &&
+             !TabOrganizationController::From(spares[0])->unused_blank();
+    }));
+    const std::vector<Browser*> spares = Windows(/*spare=*/true);
+    return spares.empty() ? nullptr : spares[0];
+  }
+
+ private:
+  ui::ScopedSetIdleState paused_{ui::IDLE_STATE_IDLE};
+};
+
+IN_PROC_BROWSER_TEST_F(SpareWindowBrowserTest, CmdNShowsIt) {
+  Browser* first = browser();
+  tabs::TabInterface* mail = Open(first, kMail);
+  Open(first, kIssues);
+  Pick(first, mail);
+  Browser* spare = SpareFor(first);
+  ASSERT_TRUE(spare);
+  EXPECT_FALSE(spare->GetWindow()->IsVisible());
+
+  // It has the first window's tabs, none of its own, and no page.
+  tabs::TabInterface* notes = Open(first, kNotes);
+  EXPECT_EQ(TabsAt(spare, kNotes), std::vector{notes});
+  TabsOf(first)->CloseWebContentsAt(TabsOf(first)->GetIndexOfTab(mail),
+                                    TabCloseTypes::CLOSE_USER_GESTURE);
+  EXPECT_EQ(TabsOf(first)->count(), 3);
+  for (tabs::TabInterface* tab : *TabsOf(first)) {
+    EXPECT_FALSE(TabsOf(spare)->HoldsPage(tab));
+  }
+
+  // Cmd+N shows it with a new tab, which only it shows until it is used.
+  const std::vector<std::string> before = Rows(first);
+  chrome::ExecuteCommand(first, IDC_NEW_WINDOW);
+  EXPECT_FALSE(WorkspaceWindow::From(spare)->spare());
+  EXPECT_TRUE(spare->GetWindow()->IsVisible());
+  EXPECT_NE(spare->GetWindow()->GetBounds(), first->GetWindow()->GetBounds());
+  EXPECT_EQ(spare->GetWindow()->GetBounds().size(),
+            first->GetWindow()->GetBounds().size());
+  tabs::TabInterface* blank = TabsOf(spare)->GetActiveTab();
+  EXPECT_EQ(blank->GetContents()->GetVisibleURL(),
+            GURL(chrome::kChromeUINewTabURL));
+  EXPECT_EQ(Shown(spare), blank->GetContents());
+  EXPECT_EQ(Rows(first), before);
+  EXPECT_EQ(Rows(spare).size(), before.size() + 1);
+  EXPECT_EQ(TabsOf(spare)->GetIndexOfTab(blank), TabsOf(spare)->count() - 1);
+  EXPECT_FALSE(blank->GetGroup());
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(spare, GURL(kMusic)));
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ(TabsAt(first, kMusic), std::vector{blank});
+  ExpectSameSidebars(first, spare);
+
+  // Another gets ready. An unused new tab goes once the window shows another.
+  Browser* next = SpareFor(first);
+  ASSERT_TRUE(next);
+  EXPECT_NE(next, spare);
+  chrome::ExecuteCommand(spare, IDC_NEW_WINDOW);
+  EXPECT_TRUE(next->GetWindow()->IsVisible());
+  EXPECT_EQ(TabsOf(first)->count(), 5);
+  Pick(next, notes);
+  EXPECT_EQ(TabsOf(first)->count(), 4);
+  ExpectSameSidebars(first, next);
+}
+
+// It goes last on the list, however late another window joins, since the
+// session saves the tabs with the first.
+IN_PROC_BROWSER_TEST_F(SpareWindowBrowserTest, ItNeverLeadsTheList) {
+  Browser* first = browser();
+  Open(first, kMail);
+  Browser* spare = SpareFor(first);
+  ASSERT_TRUE(spare);
+  Browser* second = OpenAnother(first);
+  CloseBrowserSynchronously(first);
+  EXPECT_TRUE(TabsOf(second)->LeadsList());
+  EXPECT_FALSE(TabsOf(spare)->LeadsList());
+  EXPECT_EQ(TabsAt(second, kMail).size(), 1u);
+}
+
+// The last window the user closes keeps the workspace's tabs, with its idle
+// pages unloaded, as without a spare, and the spare closes.
+IN_PROC_BROWSER_TEST_F(SpareWindowBrowserTest, ItClosesWithTheLastWindow) {
+  CreateIncognitoBrowser(browser()->GetProfile());
+  Browser* first = browser();
+  first->GetWindow()->Activate();
+  Open(first, kMail);
+  ASSERT_TRUE(SpareFor(first));
+  first->GetWindow()->Close();
+  ASSERT_TRUE(
+      base::test::RunUntil([] { return Windows(/*spare=*/true).empty(); }));
+  EXPECT_TRUE(WorkspaceWindow::From(first)->keeper());
+  ASSERT_EQ(TabsAt(first, kMail).size(), 1u);
+  EXPECT_TRUE(
+      TabsAt(first, kMail)[0]->GetContents()->GetController().NeedsReload());
+}
+
+IN_PROC_BROWSER_TEST_F(SpareWindowBrowserTest, ItFollowsTheWorkspaceInFront) {
+  Browser* first = browser();
+  Open(first, kMail);
+  ASSERT_TRUE(SpareFor(first));
+  const std::string reading = WorkspaceList::Get().Add(
+      "Reading", std::string(WorkspaceList::Get().UnusedIcon()),
+      first->GetProfile()->GetBaseName());
+  Browser* there = nullptr;
+  ASSERT_TRUE(WorkspaceWindow::From(first)->Switch(
+      reading, base::BindLambdaForTesting([&](BrowserWindowInterface* shown) {
+        there = shown->GetBrowserForMigrationOnly();
+      })));
+  ASSERT_TRUE(base::test::RunUntil([&] { return !!there; }));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(there, GURL(kNotes)));
+  Browser* spare = SpareFor(there);
+  ASSERT_TRUE(spare);
+  EXPECT_EQ(WorkspaceWindow::From(spare)->workspace(), reading);
+  chrome::ExecuteCommand(there, IDC_NEW_WINDOW);
+  EXPECT_TRUE(spare->GetWindow()->IsVisible());
+  EXPECT_EQ(TabsAt(spare, kNotes).size(), 1u);
+  EXPECT_TRUE(TabsAt(spare, kMail).empty());
+}
+
+// A window that was a spare is saved once it shows, and one still kept ready
+// is not.
+IN_PROC_BROWSER_TEST_F(SpareWindowBrowserTest, PRE_ItIsNotSaved) {
+  Browser* first = browser();
+  SessionStartupPref::SetStartupPref(
+      first->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(first, GURL(kMail)));
+  Open(first, kIssues);
+  Browser* second = SpareFor(first);
+  ASSERT_TRUE(second);
+  chrome::ExecuteCommand(first, IDC_NEW_WINDOW);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(second, GURL(kNotes)));
+  EXPECT_NE(SpareFor(first), second);
+  base::RunLoop().RunUntilIdle();
+}
+
+IN_PROC_BROWSER_TEST_F(SpareWindowBrowserTest, ItIsNotSaved) {
+  std::vector<Browser*> windows;
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    windows = Windows(/*spare=*/false);
+    return std::ranges::count_if(windows, [](Browser* window) {
+             return !TabsAt(window, kNotes).empty();
+           }) == 2;
+  }));
+  base::RunLoop().RunUntilIdle();
+  SCOPED_TRACE(Describe(windows));
+  EXPECT_EQ(windows.size(), 2u);
+  for (Browser* window : windows) {
+    EXPECT_TRUE(window->GetWindow()->IsVisible());
+    EXPECT_EQ(TabsAt(window, kMail).size(), 1u);
+    EXPECT_EQ(TabsAt(window, kIssues).size(), 1u);
+  }
 }
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)

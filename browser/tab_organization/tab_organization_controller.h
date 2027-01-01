@@ -165,6 +165,10 @@ class TabOrganizationController : public TabStripModelObserver,
   // it may be unused. No other window takes a copy of it, unless the workspace
   // has nothing else.
   const std::optional<PageId>& unused_blank() const { return unused_blank_; }
+  // Selects a new blank tab like that in a window that joined without one, as
+  // a spare window does, and shows the command bar over it. False when the
+  // window has not taken in its workspace's tabs yet.
+  bool OpenBlank();
   // The windows that share this window's tree, the first to join first.
   // Only this one when it shares none.
   std::vector<BrowserWindowInterface*> Windows() const;
@@ -564,6 +568,7 @@ class TabOrganizationController : public TabStripModelObserver,
   base::CallbackListSubscription reveals_;
   base::CallbackListSubscription closing_all_;
   base::CallbackListSubscription did_close_;
+  base::CallbackListSubscription did_become_active_;
   base::RepeatingClosureList pictures_changed_;
   base::RepeatingClosureList command_bar_requests_;
   base::RepeatingClosureList drags_;
