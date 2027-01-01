@@ -2143,7 +2143,7 @@ index 48140cb488e51ca30e55afcd492861b94dec6278..29eecec28c90f6c4477a18eacd27e5b5
  
  void TabStripModel::TabGroupStateChanged(
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
-index e8d8cb4facb9428bab15389a8fb137ada0982a21..93c4d218eda5960fc43d28dab9c1d8a98a1e8e6f 100644
+index e8d8cb4facb9428bab15389a8fb137ada0982a21..e568b5c3013e42661c21f3951bb01373d63776bc 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
 @@ -90,6 +90,11 @@
@@ -2223,17 +2223,17 @@ index e8d8cb4facb9428bab15389a8fb137ada0982a21..93c4d218eda5960fc43d28dab9c1d8a9
    split_ = tab->IsSplit();
    pinned_ = tab->IsPinned();
  
-@@ -1065,6 +1090,10 @@ void TabView::UpdateTabData(const tabs::TabInterface* tab) {
-                       !tab->IsActivated() && tab->IsBlocked());
-   icon_->SetAttention(TabIcon::AttentionType::kTabWantsAttentionStatus,
-                       tab_data_.needs_attention);
+@@ -1068,6 +1093,10 @@ void TabView::UpdateTabData(const tabs::TabInterface* tab) {
+   UpdateTitle(tab_data_.title, tab_data_.should_render_loading_title);
+   alert_indicator_->TransitionToAlertState(tab_data_.alert_state);
+   SetHoverCardDataFrom(tab_data_);
 +  // uw: a pin tile's glass takes on its icon's color.
 +  if (tab_data_.favicon != old_data.favicon) {
 +    uw::SetTabIcon(this, tab_data_.favicon);
 +  }
-   UpdateTitle(tab_data_.title, tab_data_.should_render_loading_title);
-   alert_indicator_->TransitionToAlertState(tab_data_.alert_state);
-   SetHoverCardDataFrom(tab_data_);
+ }
+ 
+ void TabView::SetDataForTesting(tabs::TabData data) {
 @@ -1129,6 +1158,9 @@ void TabView::UpdateColors() {
    }
    TabStyle::TabColors colors = tab_styling()->CalculateTargetColors();
