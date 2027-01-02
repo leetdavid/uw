@@ -186,8 +186,12 @@ class WatchCardBrowserTest : public headless::HeadlessModeBrowserTest {
     return id;
   }
 
-  // Waits for the card's page to show `selector`.
+  // Waits for the card's page to show `selector`. A page still loading may
+  // never answer.
   bool Shows(content::WebContents* page, std::string_view selector) {
+    if (!content::WaitForLoadStop(page)) {
+      return false;
+    }
     return base::test::RunUntil([&] {
       return content::EvalJs(
                  page,
