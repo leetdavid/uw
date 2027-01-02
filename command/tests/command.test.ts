@@ -374,6 +374,7 @@ test("in a terminal, chat opens the terminal interface, which needs no request; 
   await chatUw([end("answered", "**Yes**, it went out at 14:02.")]);
   const terminal = new FakeScreen();
   const running = uw(["chat"], { terminal: true, screen: terminal.screen });
+  await terminal.listening();
   await settle(300);
   terminal.type(KEY.ctrlC);
   const { exit, out } = await running;

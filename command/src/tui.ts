@@ -32,7 +32,7 @@ export interface ChatProps {
 }
 
 export async function runInterface(screen: Screen, props: ChatProps): Promise<number> {
-  const app = render(h(ChatApp, props), { stdin: screen.stdin, stdout: screen.stdout, exitOnCtrlC: false, patchConsole: false });
+  const app = render(h(ChatApp, props), { stdin: screen.stdin, stdout: screen.stdout, exitOnCtrlC: false, patchConsole: false, interactive: true });
   return Number(await app.waitUntilExit());
 }
 

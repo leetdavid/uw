@@ -61,6 +61,11 @@ export class FakeScreen {
   type(text: string): void {
     this.stdin.type(text);
   }
+
+  /** Waits for the interface to take keys. One typed before then is lost. */
+  async listening(): Promise<void> {
+    while (!this.stdin.listenerCount("readable")) await settle(10);
+  }
 }
 
 /** Lets Ink take in keys and draw. */

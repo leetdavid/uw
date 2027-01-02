@@ -33,7 +33,7 @@ async function open(params: object = { text: "Did my deploy succeed?" }) {
   };
   const terminal = new FakeScreen();
   const app = render(h(ChatApp, { channel, method: "chats.start", params }), {
-    ...terminal.screen, exitOnCtrlC: false, patchConsole: false,
+    ...terminal.screen, exitOnCtrlC: false, patchConsole: false, interactive: true,
   });
   await settle();
   const notify = async (method: string, notice: Record<string, unknown>) => {
