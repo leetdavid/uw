@@ -41,18 +41,19 @@ std::optional<SkColor> SidebarTabFill(
 void SetTabIcon(views::View* tab, const ui::ImageModel& icon);
 
 // Fills a pinned tab's tile, or the active tab, as clear glass: a trace of
-// white, a soft band inside the edge, and a hairline that catches the light. A
-// tile takes on its icon's color, strongest behind the icon. The active tab is
-// an even white under the same edge. The more `glass`, from 1 to 100, the less
-// white and the clearer the glass. `shape` is the tab's outline, which the
-// canvas is clipped to, and `bounds` its box, both in pixels at `scale`. It is
-// all strokes and gradients, painted once and kept until the tab changes, so
-// glass at rest costs nothing.
+// white, a soft band inside the edge, and a hairline that catches the light.
+// The active tab is an even white under the same edge. A tile takes on its
+// icon's color, strongest behind the icon, and most on the active tile. The
+// more `glass`, from 1 to 100, the less white and the clearer the glass.
+// `shape` is the tab's outline, which the canvas is clipped to, and `bounds`
+// its box, both in pixels at `scale`. It is all strokes and gradients, painted
+// once and kept until the tab changes, so glass at rest costs nothing.
 void PaintGlassTabFill(gfx::Canvas* canvas,
                        const views::View* tab,
                        const SkPath& shape,
                        const gfx::Rect& bounds,
                        float scale,
+                       bool pinned,
                        bool active,
                        double hover,
                        int glass);

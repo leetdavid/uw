@@ -94,7 +94,7 @@ void PaintGlassPill(gfx::Canvas* canvas,
   gfx::ScopedCanvas scoped_canvas(canvas);
   canvas->ClipPath(outline, true);
   PaintGlassTabFill(canvas, view, outline, gfx::ToEnclosingRect(bounds), 1.0f,
-                    /*active=*/false, hover, glass);
+                    /*pinned=*/false, /*active=*/false, hover, glass);
 }
 
 }  // namespace uw

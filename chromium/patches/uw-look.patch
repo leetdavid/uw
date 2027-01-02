@@ -609,8 +609,8 @@ index cbec9de4fa9c629e50e8c13330f50ad2cca235e4..799f76dabd8c06fad93ac7774eefd5f1
 +        canvas, delegate_->GetView(), fill_path,
 +        gfx::ScaleToEnclosingRect(delegate_->GetView()->GetLocalBounds(),
 +                                  scale),
-+        scale, active, hovered ? delegate_->GetHoverAnimationValue() : 0,
-+        glass);
++        scale, delegate_->IsPinned(), active,
++        hovered ? delegate_->GetHoverAnimationValue() : 0, glass);
 +  } else if (ShouldPaintTabBackgroundColor(selection_state, fill_id.has_value(),
 +                                           hovered)) {
      cc::PaintFlags flags;

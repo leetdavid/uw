@@ -49,12 +49,14 @@ constexpr Strengths kActiveFill = {0.86f, 0.14f};
 // The active tab stays this white at the clearest, so it still stands out.
 constexpr Strengths kLeastActiveFill = {0.46f, 0.11f};
 
-// The color of a tile's icon, spreading from the icon to this many of the
-// tile's heights away. Stronger under the pointer.
+// The color of the selected tile's icon, spreading from the icon to this many
+// of the tile's heights away. Other tiles show a part of it, a larger one under
+// the pointer.
 constexpr Strengths kIconNear = {0.28f, 0.34f};
-constexpr Strengths kHoveredIconNear = {0.38f, 0.44f};
 constexpr Strengths kIconFar = {0.09f, 0.10f};
 constexpr float kIconReach = 0.72f;
+constexpr double kRestingIcon = 0.33;
+constexpr double kHoveredIcon = 0.45;
 
 // A soft band just inside the edge, where glass bends light: strokes this wide
 // over each other, half of each inside the shape, clear of the text.
@@ -172,6 +174,7 @@ void PaintGlassTabFill(gfx::Canvas* canvas,
                        const SkPath& shape,
                        const gfx::Rect& bounds,
                        float scale,
+                       bool pinned,
                        bool active,
                        double hover,
                        int glass) {
@@ -194,12 +197,12 @@ void PaintGlassTabFill(gfx::Canvas* canvas,
   canvas->DrawRect(bounds, fill);
 
   const SkColor icon = tab->GetProperty(kIconColorKey);
-  if (!active && icon != SK_ColorTRANSPARENT) {
+  if (pinned && icon != SK_ColorTRANSPARENT) {
     const gfx::Point middle = bounds.CenterPoint();
-    const SkColor4f colors[] = {
-        At(icon, std::lerp(Pick(kIconNear, dark), Pick(kHoveredIconNear, dark),
-                           hover)),
-        At(icon, Pick(kIconFar, dark))};
+    const float part =
+        active ? 1.0f : std::lerp(kRestingIcon, kHoveredIcon, hover);
+    const SkColor4f colors[] = {At(icon, part * Pick(kIconNear, dark)),
+                                At(icon, part * Pick(kIconFar, dark))};
     cc::PaintFlags glow;
     glow.setShader(cc::PaintShader::MakeRadialGradient(
         SkPoint::Make(middle.x(), middle.y()), kIconReach * bounds.height(),

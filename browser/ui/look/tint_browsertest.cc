@@ -486,7 +486,7 @@ IN_PROC_BROWSER_TEST_F(TintBrowserTest, SidebarTabsLetTheThemeShowThrough) {
 // Pin tiles and the active tab are squircles, so the theme shows in the
 // corners of their boxes, flat or as glass. They are lighter than the theme
 // beside them, and glass has an edge that catches the light at the top left. A
-// glass tile takes on its icon's color.
+// glass tile takes on its icon's color, much more so while its tab is active.
 IN_PROC_BROWSER_TEST_F(TintBrowserTest, PinTilesAndTheActiveTabAreSquircles) {
   constexpr int kPins = 4;
   constexpr int kRows = 3;
@@ -506,7 +506,18 @@ IN_PROC_BROWSER_TEST_F(TintBrowserTest, PinTilesAndTheActiveTabAreSquircles) {
   const views::View* sidebar =
       BrowserView::GetBrowserViewForBrowser(browser())
           ->vertical_tab_strip_region_view_for_testing();
+  // How much redder than blue a tab is above its icon than the sidebar over it.
+  const auto redder = [](const WindowPicture& window, const gfx::Rect& box) {
+    const auto red = [&](int y) {
+      const SkColor color = window.At(box.CenterPoint().x(), box.y() + y);
+      return static_cast<int>(SkColorGetR(color)) -
+             static_cast<int>(SkColorGetB(color));
+    };
+    return red(7) - red(-2);
+  };
+  // A gray theme, so only an icon makes a tab redder.
   Theme theme;
+  theme.colors = {SkColorSetRGB(0xD0, 0xD0, 0xD0)};
   for (bool dark : {false, true}) {
     theme.brightness = dark ? 35 : kFullBrightness;
     for (int glass : {0, 60}) {
@@ -537,19 +548,21 @@ IN_PROC_BROWSER_TEST_F(TintBrowserTest, PinTilesAndTheActiveTabAreSquircles) {
         if (glass) {
           EXPECT_GT(light(0), light(6));
         }
-        // How much redder than blue the sidebar is here.
-        const auto red = [&](int x, int y) {
-          const SkColor color = window.At(x, y);
-          return static_cast<int>(SkColorGetR(color)) -
-                 static_cast<int>(SkColorGetB(color));
-        };
-        const int redder = red(box.CenterPoint().x(), box.y() + 7) -
-                           red(box.CenterPoint().x(), box.y() - 2);
-        EXPECT_EQ(redder > 25, glass && i < kPins) << redder;
+        EXPECT_EQ(redder(window, box) > 5, glass && i < kPins)
+            << redder(window, box);
       }
-      SaveWindowScreenshot(browser(),
-                           base::StrCat({"squircles-", dark ? "dark" : "light",
-                                         glass ? "-glass" : "-flat"}));
+      const std::string look =
+          base::StrCat({dark ? "dark" : "light", glass ? "-glass" : "-flat"});
+      SaveWindowScreenshot(browser(), "squircles-" + look);
+
+      tabs->ActivateTabAt(0);
+      const WindowPicture selected(browser());
+      const int active = redder(selected, boxes[0]);
+      const int at_rest = redder(selected, boxes[1]);
+      EXPECT_EQ(active > 2 * at_rest && active > 20, glass != 0)
+          << look << ": " << active << ", " << at_rest;
+      SaveWindowScreenshot(browser(), "squircles-pin-selected-" + look);
+      tabs->ActivateTabAt(kPins);
     }
   }
 }
